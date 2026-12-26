@@ -360,9 +360,12 @@
                 : liveVerdicts[resultCode] || verdicts[data.risk_label] || verdicts.unverified;
         byId('website-verdict').dataset.tone = verdict.tone;
         const verdictLabel = byId('website-verdict-label');
-        verdictLabel.hidden = overallRisk?.code === 'low';
+        const lowRiskSummary = overallRisk?.code === 'low';
+        verdictLabel.hidden = lowRiskSummary;
         verdictLabel.textContent = verdict.label;
-        byId('website-verdict-title').textContent = verdict.title;
+        const verdictTitle = byId('website-verdict-title');
+        verdictTitle.classList.toggle('is-visually-hidden', lowRiskSummary);
+        verdictTitle.textContent = verdict.title;
         byId('website-verdict-symbol').setAttribute('d', verdict.symbol);
         const recommendedAction = ({
             safe: 'No known security threats detected. You may proceed with caution.',
@@ -437,11 +440,8 @@
 
         const findingsForSimple = renderSimpleChecks(data, reputation, state, controlledDemo);
         const resultExplanation = overallRisk?.code === 'low'
-            ? 'Completed checks did not report known threats or rule-based indicators.'
+            ? 'Completed deterministic checks returned ' + overallRisk.level + '; unavailable checks remain listed separately.'
             : overallRisk?.explanation || simpleExplanation(resultCode, findingsForSimple, state);
-        byId('website-explanation').textContent = controlledDemo
-            ? data.explanation
-            : resultExplanation;
         const findingsNote = byId('website-findings-note');
         if (findingsNote) findingsNote.textContent = controlledDemo
             ? 'Synthetic scenario indicators only; these are not results from live URL analysis.'

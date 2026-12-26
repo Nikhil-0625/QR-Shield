@@ -56,7 +56,8 @@ window.runWebsiteCheckerChecks = async function () {
                 'Prominent website score and five-level risk classification are rendered');
             check(id('website-normalized-url').textContent === 'https://www.wikipedia.org/', 'Analyzed URL is visible before opening elsewhere');
         }
-        check(id('website-explanation').textContent === "We couldn't complete all security checks for this address.", 'Unavailable result has the requested plain-language explanation');
+        check(!id('website-explanation') && !document.querySelector('.website-analysis-score-note'),
+            'Result card omits the redundant explanation paragraphs');
         check(id('website-simple-checks').textContent.includes('Address format') && id('website-simple-checks').textContent.includes('Not available'), 'Simple view summarizes real available and unavailable checks');
         check(id('website-simple-checks').textContent.includes('Checked') && !id('website-simple-checks').textContent.includes('Checked offline'),
             'Successfully completed offline rule checks use the concise Checked label');
@@ -104,7 +105,8 @@ window.runWebsiteCheckerChecks = async function () {
         const injection = '<script>window.__websiteInjection=1</script><img src=x onerror="window.__websiteInjection=2">';
         await show(fixture({ submitted_url: injection, normalized_url: 'https://example.test/?q=' + injection, explanation: injection, ml_note: injection, risk_label: 'suspicious', risk_breakdown: [{ name: injection, reason: injection, points: 15 }], security_checks: [{ name: injection, status: 'unavailable', detail: injection }], unavailable_checks: [injection] }));
         check(id('website-findings').textContent.includes(injection), 'Finding content preserved as text');
-        check(!id('website-explanation').textContent.includes(injection) && id('website-technical-data').textContent.includes(injection), 'Simple copy stays user-friendly while technical source text remains escaped');
+        check(!id('website-explanation') && id('website-technical-data').textContent.includes(injection),
+            'Scanned explanation remains in the technical view without a duplicate summary paragraph');
         check(id('website-technical-data').textContent.includes(injection), 'Technical values preserved safely');
         check(id('website-results').querySelectorAll('script,img').length === 0 && !window.__websiteInjection, 'No active injected HTML');
         check(id('website-normalized-url').textContent.includes(injection), 'Long scanned URL safely rendered');
@@ -202,15 +204,17 @@ window.runWebsiteCheckerChecks = async function () {
                 'Check the address and sender before sharing sensitive information.'),
             live_reputation: observation('clear'), website_verdict: { code: 'no_known_threats' }, unavailable_checks: ['ML verdict'] }));
         const redundantSafeExplanation = 'Based on completed deterministic checks. No known threat was reported and no rule-based indicators were detected. This does not guarantee safety.';
-        check(id('website-verdict-label').hidden && id('website-verdict-title').textContent === 'LOW',
-            'The redundant overall-risk heading is removed while LOW remains visible');
+        check(id('website-verdict-label').hidden && id('website-verdict-title').classList.contains('is-visually-hidden')
+            && id('website-verdict-title').textContent === 'LOW',
+            'The redundant overall-risk and LOW headings are visually removed while classification remains accessible');
         check(id('website-analysis-score').textContent === '0' && id('website-analysis-score-out-of').textContent === '/100'
             && id('website-analysis-risk-level').textContent === 'Likely safe',
             'The score and risk category remain visible after removing the heading');
-        check(id('website-explanation').textContent === 'Completed checks did not report known threats or rule-based indicators.',
-            'Low result retains a concise evidence-based explanation');
+        check(!id('website-explanation') && !document.querySelector('.website-analysis-score-note'),
+            'Low result contains no redundant risk explanation paragraphs');
         check(!id('website-technical-data').textContent.includes(redundantSafeExplanation)
             && id('website-technical-data').textContent.includes('Overall risk explanation')
+            && id('website-technical-data').textContent.includes('unavailable checks remain listed separately')
             && id('website-reputation-data').textContent.includes('Google Safe Browsing')
             && id('website-reputation-status').textContent === 'No known threat reported',
             'Technical explanation and provider details remain available without the redundant disclaimer');

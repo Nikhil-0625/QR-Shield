@@ -3032,10 +3032,22 @@ body[data-page="scan"] .verdict-banner.has-risk-score .scan-summary-conflict { m
 body[data-page="scan"] #results-card.has-risk-score[data-result-view="simple"] #result-rows > .risk-panel { display: none !important; }
 
 body[data-page="website-checker"] .website-verdict.has-risk-score {
+    display: grid;
+    min-height: 120px;
     grid-template-columns: minmax(150px, 180px) minmax(0, 1fr);
     align-items: center;
     gap: 20px;
+    padding: 24px;
+    border: 1px solid var(--line);
+    border-top: 4px solid var(--neutral);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: none;
 }
+body[data-page="website-checker"] .website-verdict.has-risk-score[data-tone="safe"] { border-top-color: var(--safe); }
+body[data-page="website-checker"] .website-verdict.has-risk-score[data-tone="warning"] { border-top-color: var(--suspicious); }
+body[data-page="website-checker"] .website-verdict.has-risk-score[data-tone="danger"] { border-top-color: var(--unsafe); }
+body[data-page="website-checker"] .website-verdict.has-risk-score[data-tone="neutral"] { border-top-color: var(--neutral); }
 body[data-page="website-checker"] .website-verdict.has-risk-score .website-verdict-icon { display: none; }
 body[data-page="website-checker"] .website-verdict.has-risk-score .website-risk-score-indicator {
     grid-column: 1;
@@ -3047,15 +3059,33 @@ body[data-page="website-checker"] .website-verdict-copy {
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
-    gap: 8px;
+    gap: 6px;
 }
 body[data-page="website-checker"] .website-verdict-copy > * { min-width: 0; }
-body[data-page="website-checker"] .website-verdict-copy h2 { margin: 0; }
-body[data-page="website-checker"] .website-analysis-score-note {
+body[data-page="website-checker"] .website-verdict-copy h2 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 24px;
+    font-weight: 750;
+    line-height: 1.2;
+}
+body[data-page="website-checker"] .website-verdict-copy h2.is-visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+body[data-page="website-checker"] .website-verdict-copy .website-action {
     margin: 0;
     color: var(--muted);
-    font-size: 14px;
-    line-height: 1.6;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.55;
 }
 
 @media (max-width: 560px) {
@@ -3097,11 +3127,6 @@ body[data-page="website-checker"] .website-analysis-score-note {
     body[data-page="website-checker"] .website-results {
         padding: 14px;
     }
-    body[data-page="website-checker"] .website-verdict {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 10px;
-        padding: 14px;
-    }
     body[data-page="website-checker"] .website-verdict-icon,
     body[data-page="website-checker"] .website-verdict > div {
         grid-column: 1;
@@ -3111,17 +3136,6 @@ body[data-page="website-checker"] .website-analysis-score-note {
         font-size: 21px;
         line-height: 1.3;
         overflow-wrap: anywhere;
-    }
-    body[data-page="website-checker"] .website-verdict p:not(.website-verdict-label) {
-        font-size: 14px;
-        line-height: 1.6;
-        overflow-wrap: anywhere;
-    }
-    body[data-page="website-checker"] .website-analysis-score-note {
-        width: 100%;
-        max-width: 30rem;
-        font-size: 13px;
-        line-height: 1.6;
     }
     body[data-page="website-checker"] .website-simple-checks > li {
         grid-template-columns: 20px minmax(0, 1fr);
