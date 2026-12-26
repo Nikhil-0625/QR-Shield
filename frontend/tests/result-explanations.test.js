@@ -137,6 +137,8 @@ check(!result.body.includes('Conflicting signals'));
 check(result.banner.includes('Unable to Verify'));
 check(result.simple.includes("We couldn't complete all security checks for this address."));
 check(result.simple.includes('Unavailable checks have not passed'));
+check(result.body.includes('Some deterministic checks are unavailable; unavailable does not mean passed.'),
+    'One or more unavailable checks keep the summary caution');
 check(!/Experimental ML|70\/30|Scoring status|Overall Risk|Unavailable:/.test(result.simple));
 
 const reputationObservation = { status: 'clear', reason: 'No known match.', checked_at: new Date().toISOString(), verdict_expires_at: new Date(Date.now() + 60000).toISOString() };
@@ -166,6 +168,24 @@ check(zeroRedirectRow?.value === 0 && result.body.includes('0 redirects'),
 const summaryChipText = findClass(document.getElementById('results-card'), 'result-summary-chips')?.textContent || '';
 check(summaryChipText.includes('0 unavailable') && !summaryChipText.includes('0 not available'),
     'No unavailable checks are phrased as "0 not available"');
+const unavailableWarningCopy = /some checks were unavailable|unavailable checks have not passed|some deterministic checks are unavailable|displayed analysis score reflects available evidence only/i;
+check(!unavailableWarningCopy.test(result.simple) && !unavailableWarningCopy.test(result.body),
+    'Zero unavailable checks do not show an unavailable-check warning in scanner result sections');
+result = render({ ...completedDeterministic,
+    unavailable_checks: ['TLS certificate verification'],
+    security_checks: [
+        { name: 'HTTPS certificate', status: 'passed', detail: 'TLS certificate verified.' },
+        { name: 'Redirect analysis', status: 'completed', detail: 'No redirect was observed.' },
+        { name: 'Domain registration / RDAP', status: 'available', detail: 'Registration data available.' },
+        { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat reported.' }
+    ] });
+const mismatchSummaryText = findClass(document.getElementById('results-card'), 'result-summary-chips')?.textContent || '';
+check(mismatchSummaryText.includes('0 unavailable'),
+    'The stale unavailable fixture still has zero unavailable rendered checks');
+check(!unavailableWarningCopy.test(result.simple),
+    'Stale raw unavailable metadata does not show the simple unavailable note');
+check(!unavailableWarningCopy.test(result.body),
+    'Stale raw unavailable metadata does not show the summary unavailable note');
 result = render({ ...completedDeterministic, https_valid: null, https_check_status: 'not_checked',
     security_checks: [
         { name: 'HTTPS certificate', status: 'not_checked', detail: 'Offline policy prevented TLS verification.' },

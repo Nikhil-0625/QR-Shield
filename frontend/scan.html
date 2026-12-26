@@ -4806,7 +4806,7 @@
 
             emptyMessage.textContent = Array.isArray(data.risk_breakdown)
 
-                ? "No rule-based risk indicators were triggered by the available checks. Unavailable checks have not passed."
+                ? "No rule-based risk indicators were triggered by the available checks."
 
                 : "Rule-based findings are unavailable for this scan.";
 
@@ -5683,6 +5683,8 @@
 
             row.className = "simple-security-check";
 
+            row.dataset.state = state || "neutral";
+
             row.setAttribute("data-state", state || "neutral");
 
             const icon = document.createElement("span");
@@ -5878,18 +5880,6 @@
         }
 
         section.append(heading, subtitleNode, list);
-
-        if (unavailable.length) {
-            const note = document.createElement("aside");
-            note.className = "simple-security-note";
-            note.setAttribute("role", "note");
-            const noteTitle = document.createElement("strong");
-            noteTitle.textContent = "Important";
-            const noteText = document.createElement("span");
-            noteText.textContent = "Some checks were unavailable. Unavailable checks have not passed. Verify the address and sender before sharing sensitive information.";
-            note.append(noteTitle, noteText);
-            section.appendChild(note);
-        }
 
         return section;
 
@@ -7269,15 +7259,9 @@
 
         const assessment = isUrlContent ? getAssessmentContext(data) : null;
 
-        const analysisUnavailable = isUrlContent && assessment.unavailable.length > 0;
-
         const hasAvailableAnalysisScore = isUrlContent && data.analysis_score_status === "available"
             && typeof data.analysis_score === "number" && Number.isFinite(data.analysis_score)
             && data.analysis_score >= 0 && data.analysis_score <= 100;
-
-        const availableScoreNotice = hasAvailableAnalysisScore && analysisUnavailable
-            ? " The displayed analysis score reflects available evidence only; unavailable checks have not passed, and the score does not establish that the destination is safe."
-            : "";
 
         const scoreUnavailable = isUrlContent && (data.analysis_score === null || data.analysis_score === undefined ||
             data.analysis_score_status === "unavailable") && (data.risk_score === null || data.risk_score === undefined ||
@@ -7315,10 +7299,6 @@
             (findings.length ? "Findings: " + findings.join("; ") + "." :
             "No additional findings were reported by the available checks.") + redirectObservation +
 
-                (analysisUnavailable ? " Some deterministic checks are unavailable; unavailable does not mean passed." : "") +
-
-                availableScoreNotice +
-
                 scoreUnavailableNotice +
 
                 (assessment.conflict ? " Conflicting signals: rule-based and experimental ML assessments strongly disagree." : "") +
@@ -7334,6 +7314,8 @@
         const simpleCopy = document.createElement("div");
 
         simpleCopy.className = "simple-result-copy";
+
+        let simpleSecuritySummary = null;
 
         const plainReason = document.createElement("p");
 
@@ -7362,7 +7344,8 @@
             destination.append(destinationLabel, destinationValue);
             simpleCopy.appendChild(destination);
 
-            simpleCopy.append(createSimpleSecuritySummary(data, simpleReason.textContent));
+            simpleSecuritySummary = createSimpleSecuritySummary(data, simpleReason.textContent);
+            simpleCopy.append(simpleSecuritySummary);
 
         } else if (humanVerdict) technicalBody.appendChild(plainReason);
 
@@ -7464,6 +7447,43 @@
         const renderedChecks = Array.from(resultRows.querySelectorAll(".simple-security-check"));
         const unavailableCount = renderedChecks.filter(row => row.dataset.state === "unavailable").length;
         const warningCount = renderedChecks.filter(row => ["warning", "threat", "failed"].includes(row.dataset.state)).length;
+        const hasUnavailableChecks = unavailableCount > 0;
+        if (isUrlContent && hasUnavailableChecks) {
+            const unavailableNotice = " Some deterministic checks are unavailable; unavailable does not mean passed." +
+                (hasAvailableAnalysisScore
+                    ? " The displayed analysis score reflects available evidence only; unavailable checks have not passed, and the score does not establish that the destination is safe."
+                    : "");
+            const classificationDisclaimer = " The calculated classification is not a guarantee of safety.";
+            summaryText.textContent = summaryText.textContent.replace(
+                classificationDisclaimer, unavailableNotice + classificationDisclaimer);
+        }
+        if (!hasUnavailableChecks) {
+            const checksSubtitle = simpleSecuritySummary?.querySelector(".result-checks-subtitle");
+            if (checksSubtitle && /couldn't complete all security checks|some checks are unavailable/i.test(checksSubtitle.textContent)) {
+                checksSubtitle.textContent = "Review the security checks below. A completed check does not guarantee safety.";
+            }
+            if (/some checks are unavailable; they have not passed/i.test(plainReason.textContent)) {
+                plainReason.textContent = plainReason.textContent
+                    .replace(/some checks are unavailable; they have not passed\.?/i, "")
+                    .replace(/\s{2,}/g, " ").trim();
+            }
+        } else {
+            if (simpleSecuritySummary) {
+                const note = document.createElement("aside");
+                note.className = "simple-security-note";
+                note.setAttribute("role", "note");
+                const noteTitle = document.createElement("strong");
+                noteTitle.textContent = "Important";
+                const noteText = document.createElement("span");
+                noteText.textContent = "Some checks were unavailable. Unavailable checks have not passed. Verify the address and sender before sharing sensitive information.";
+                note.append(noteTitle, noteText);
+                simpleSecuritySummary.appendChild(note);
+            }
+            const emptyFindingsMessage = resultsCard.querySelector(".risk-breakdown-empty");
+            if (emptyFindingsMessage && Array.isArray(data.risk_breakdown)) {
+                emptyFindingsMessage.textContent += " Unavailable checks have not passed.";
+            }
+        }
         const summaryChips = document.createElement("div");
         summaryChips.className = "result-summary-chips";
         [
