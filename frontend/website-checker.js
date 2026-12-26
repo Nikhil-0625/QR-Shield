@@ -359,7 +359,9 @@
                     tone: overallRisk.tone, symbol: overallSymbols[overallRisk.tone] || overallSymbols.neutral }
                 : liveVerdicts[resultCode] || verdicts[data.risk_label] || verdicts.unverified;
         byId('website-verdict').dataset.tone = verdict.tone;
-        byId('website-verdict-label').textContent = verdict.label;
+        const verdictLabel = byId('website-verdict-label');
+        verdictLabel.hidden = overallRisk?.code === 'low';
+        verdictLabel.textContent = verdict.label;
         byId('website-verdict-title').textContent = verdict.title;
         byId('website-verdict-symbol').setAttribute('d', verdict.symbol);
         const recommendedAction = ({
@@ -434,9 +436,12 @@
         byId('website-google-warning').hidden = state !== 'threat';
 
         const findingsForSimple = renderSimpleChecks(data, reputation, state, controlledDemo);
+        const resultExplanation = overallRisk?.code === 'low'
+            ? 'Completed checks did not report known threats or rule-based indicators.'
+            : overallRisk?.explanation || simpleExplanation(resultCode, findingsForSimple, state);
         byId('website-explanation').textContent = controlledDemo
             ? data.explanation
-            : overallRisk?.explanation || simpleExplanation(resultCode, findingsForSimple, state);
+            : resultExplanation;
         const findingsNote = byId('website-findings-note');
         if (findingsNote) findingsNote.textContent = controlledDemo
             ? 'Synthetic scenario indicators only; these are not results from live URL analysis.'
@@ -506,7 +511,7 @@
         addDetail(technical, 'Analysis explanation', data.explanation);
         addDetail(technical, 'Recommended action', recommendedAction);
         addDetail(technical, 'Deterministic overall risk', overallRisk ? overallRisk.level + ' — ' + overallRisk.label : 'Unavailable');
-        addDetail(technical, 'Overall risk explanation', overallRisk?.explanation || 'No deterministic overall-risk classification was returned.');
+        addDetail(technical, 'Overall risk explanation', overallRisk ? resultExplanation : 'No deterministic overall-risk classification was returned.');
         addDetail(technical, 'Live reputation response', reputation.reason);
         addDetail(technical, 'Overall analysis score', validAnalysisScore
             ? rawAnalysisScore + ' / 100 — ' + (analysisLevel || 'Risk level unavailable') : 'Unavailable');

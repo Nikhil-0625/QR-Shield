@@ -195,15 +195,25 @@ window.runWebsiteCheckerChecks = async function () {
         check(id('website-reputation-data').textContent.includes('Google Safe Browsing') && id('website-reputation-data').textContent.includes('2026-10-25T12:00:00Z'), 'Provider and analysis timestamp rendered');
         check(id('website-google-warning').hidden, 'No-match does not attribute an offline warning to Google');
         check(document.querySelector('.website-reputation-limits').textContent.includes('does not prove safety'), 'Live no-match retains false-negative disclaimer');
-        await show(fixture({ risk_label: 'unverified', risk_score: null, ml_phishing_probability: null,
+        await show(fixture({ risk_label: 'unverified', risk_score: null, analysis_score: 0,
+            analysis_score_status: 'available', analysis_risk_level: 'Low', ml_phishing_probability: null,
             overall_risk: overallRisk('low', 'LOW', 'NO KNOWN THREATS', 'safe',
                 'Based on completed deterministic checks. No known threat was reported and no rule-based indicators were detected. This does not guarantee safety.',
                 'Check the address and sender before sharing sensitive information.'),
             live_reputation: observation('clear'), website_verdict: { code: 'no_known_threats' }, unavailable_checks: ['ML verdict'] }));
-        check(id('website-verdict-label').textContent.includes('Overall Risk') && id('website-verdict-title').textContent === 'LOW',
-            'Deterministic low result is primary when ML is excluded');
-        check(id('website-explanation').textContent.includes('does not guarantee safety'),
-            'Low result retains its no-guarantee explanation');
+        const redundantSafeExplanation = 'Based on completed deterministic checks. No known threat was reported and no rule-based indicators were detected. This does not guarantee safety.';
+        check(id('website-verdict-label').hidden && id('website-verdict-title').textContent === 'LOW',
+            'The redundant overall-risk heading is removed while LOW remains visible');
+        check(id('website-analysis-score').textContent === '0' && id('website-analysis-score-out-of').textContent === '/100'
+            && id('website-analysis-risk-level').textContent === 'Likely safe',
+            'The score and risk category remain visible after removing the heading');
+        check(id('website-explanation').textContent === 'Completed checks did not report known threats or rule-based indicators.',
+            'Low result retains a concise evidence-based explanation');
+        check(!id('website-technical-data').textContent.includes(redundantSafeExplanation)
+            && id('website-technical-data').textContent.includes('Overall risk explanation')
+            && id('website-reputation-data').textContent.includes('Google Safe Browsing')
+            && id('website-reputation-status').textContent === 'No known threat reported',
+            'Technical explanation and provider details remain available without the redundant disclaimer');
         check(id('website-technical-data').textContent.includes('Combined risk score') && id('website-technical-data').textContent.includes('Not calculated'),
             'Combined score stays unavailable separately from deterministic risk');
         await show(fixture({ risk_label: 'unverified', overall_risk: overallRisk('known_dangerous', 'HIGH', 'DANGEROUS', 'danger',
