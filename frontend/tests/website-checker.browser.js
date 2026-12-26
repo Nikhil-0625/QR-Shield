@@ -4,7 +4,7 @@ window.runWebsiteCheckerChecks = async function () {
     const check = (value, detail) => { if (!value) throw new Error(detail); count++; };
     const id = value => document.getElementById(value);
     const wait = async predicate => { for (let n = 0; n < 100; n++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error('Synthetic browser state did not settle'); };
-    const fixture = (changes = {}) => ({ status: 'success', submitted_url: 'https://example.test/', normalized_url: 'https://example.test/', domain: 'example.test', registered_domain: 'example.test', decoded_content: 'https://example.test/', final_url: 'https://example.test/', risk_score: null, analysis_score: 25, analysis_risk_level: 'Moderate', analysis_confidence: 50, analysis_confidence_basis: { completed_checks: 2, unavailable_checks: 2, excluded_not_applicable_checks: 0 }, risk_label: 'unverified', rule_score: 0, risk_breakdown: [], ml_status: 'excluded', ml_note: 'Experimental ML excluded: training and inference features are not fully compatible.', network_analysis: 'offline', security_checks: [{ name: 'URL structure', status: 'checked', detail: 'Inspected the address offline.' }, { name: 'TLS certificate', status: 'unavailable', detail: 'Not checked. No network requests were made.' }, { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }], unavailable_checks: ['TLS certificate', 'Domain age', 'Redirect journey'], explanation: 'No major rule-based indicators were found, but this website could not be verified.', recommended_action: 'Verify the sender before paying or logging in.', scan_id: 17, ...changes });
+    const fixture = (changes = {}) => ({ status: 'success', submitted_url: 'https://www.wikipedia.org/', normalized_url: 'https://www.wikipedia.org/', domain: 'www.wikipedia.org', registered_domain: 'wikipedia.org', decoded_content: 'https://www.wikipedia.org/', final_url: 'https://www.wikipedia.org/', risk_score: null, analysis_score: 25, analysis_risk_level: 'Moderate', analysis_confidence: 50, analysis_confidence_basis: { completed_checks: 2, unavailable_checks: 2, excluded_not_applicable_checks: 0 }, risk_label: 'unverified', rule_score: 0, risk_breakdown: [], ml_status: 'excluded', ml_note: 'Experimental ML excluded: training and inference features are not fully compatible.', network_analysis: 'offline', security_checks: [{ name: 'URL structure', status: 'checked', detail: 'Inspected the address offline.' }, { name: 'TLS certificate', status: 'unavailable', detail: 'Not checked. No network requests were made.' }, { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }], unavailable_checks: ['TLS certificate', 'Domain age', 'Redirect journey'], explanation: 'No major rule-based indicators were found, but this website could not be verified.', recommended_action: 'Verify the sender before paying or logging in.', scan_id: 17, ...changes });
     const overallRisk = (code, level, label, tone, explanation, action) => ({ code, level, label, tone, explanation, action });
     window.__websiteFixture = fixture;
     const jsonResponse = data => ({ ok: true, status: 200, json: async () => data });
@@ -15,32 +15,58 @@ window.runWebsiteCheckerChecks = async function () {
     window.open = () => { navigations++; throw new Error('Unexpected navigation'); };
     HTMLAnchorElement.prototype.click = function () { downloads.push({ href: this.href, name: this.download }); };
     const respond = handler => { window.fetch = async (url, options) => { requests.push({ url: String(url), options }); return handler(url, options); }; };
-    const submit = async (value = 'https://example.test/') => {
+    const submit = async (value = 'https://www.wikipedia.org/') => {
         id('website-url').value = value;
         id('website-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         await wait(() => !id('website-analyze').disabled);
     };
     const show = async data => { respond(() => jsonResponse(data)); await submit(); };
     try {
+        const expectedActions = {
+            safe: 'No known security threats detected. You may proceed with caution.',
+            warning: 'Suspicious indicators detected. Avoid proceeding until the concerns are resolved.',
+            danger: 'Potential security threat detected. Do not proceed.',
+            neutral: 'Unable to complete verification. Treat this destination with caution.'
+        };
         for (const [label, title, tone] of [['safe', 'No Known Threats Detected', 'safe'], ['suspicious', 'Suspicious — Proceed with Caution', 'warning'], ['unsafe', 'High Risk', 'danger'], ['unverified', 'Unable to Verify', 'neutral']]) {
             const safeEvidence = label === 'safe' ? { live_reputation: { provider: 'Google Safe Browsing', status: 'clear', reason: 'No known threats were reported.', checked_at: new Date().toISOString(), verdict_expires_at: new Date(Date.now() + 60000).toISOString() }, website_verdict: { code: 'no_known_threats' } } : {};
             await show(fixture({ risk_label: label, ...safeEvidence }));
             check(!id('website-results').hidden, 'Result is visible');
             check(id('website-verdict-title').textContent === title, 'Correct verdict title');
             check(id('website-verdict').dataset.tone === tone, 'Correct semantic tone');
+            check(id('website-action').textContent === expectedActions[tone], 'Recommended action matches the actual ' + label + ' verdict');
+            check(id('website-analysis-score-indicator').parentElement === id('website-verdict')
+                && getComputedStyle(id('website-analysis-score-indicator')).display !== 'none', 'Circular score is visible beside the verdict copy');
+            const viewportWidth = document.documentElement.clientWidth;
+            const scoreRect = id('website-analysis-score-indicator').getBoundingClientRect();
+            const copyRect = document.querySelector('.website-verdict-copy').getBoundingClientRect();
+            const resultRect = id('website-results').getBoundingClientRect();
+            check(document.documentElement.scrollWidth <= viewportWidth + 1,
+                'No horizontal page overflow at ' + viewportWidth + 'px');
+            check(resultRect.left >= -1 && resultRect.right <= viewportWidth + 1,
+                'Result card fits the viewport at ' + viewportWidth + 'px');
+            check(viewportWidth <= 560 ? copyRect.top >= scoreRect.bottom - 1 : copyRect.left >= scoreRect.right - 1,
+                'Score and verdict copy use the responsive layout at ' + viewportWidth + 'px');
+            check(id('website-analysis-score-out-of').textContent === '/100', 'Circular score retains its /100 scale');
+            check(id('website-verdict-footnote').textContent === 'QR Shield provides an automated security assessment. Always use caution when accessing online destinations.',
+                'Website Checker uses the unified security disclaimer');
             check(!document.querySelector('.website-technical').open, 'Technical details initially collapsed');
             check(id('website-results').dataset.resultView === 'simple' && id('website-simple-view-btn').getAttribute('aria-pressed') === 'true', 'Simple view is the default');
-            check(id('website-analysis-score').textContent === '25' && id('website-analysis-risk-level').textContent === 'Moderate detected risk',
+            check(id('website-analysis-score').textContent === '25' && id('website-analysis-risk-level').textContent === 'Moderate risk',
                 'Prominent website score and five-level risk classification are rendered');
-            check(id('website-normalized-url').textContent === 'https://example.test/', 'Analyzed URL is visible before opening elsewhere');
+            check(id('website-normalized-url').textContent === 'https://www.wikipedia.org/', 'Analyzed URL is visible before opening elsewhere');
         }
         check(id('website-explanation').textContent === "We couldn't complete all security checks for this address.", 'Unavailable result has the requested plain-language explanation');
         check(id('website-simple-checks').textContent.includes('Address format') && id('website-simple-checks').textContent.includes('Not available'), 'Simple view summarizes real available and unavailable checks');
+        check(id('website-simple-checks').textContent.includes('Checked') && !id('website-simple-checks').textContent.includes('Checked offline'),
+            'Successfully completed offline rule checks use the concise Checked label');
+        check(id('website-results').querySelectorAll('.result-summary-chip').length === 3, 'Completed, unavailable and warning counts remain visible');
         check(!/Experimental ML|70\/30|Scoring status|rule-based points|Provider timed out/.test(id('website-simple-checks').textContent), 'Simple security summary hides implementation details');
         check(getComputedStyle(id('website-ml-note')).display === 'none' && getComputedStyle(document.querySelector('.website-technical')).display === 'none', 'Technical-only content is hidden in Simple view');
         id('website-technical-view-btn').click();
         check(id('website-results').dataset.resultView === 'technical' && id('website-technical-view-btn').getAttribute('aria-pressed') === 'true' && document.querySelector('.website-technical').open, 'Technical control reveals technical view and details');
         check(getComputedStyle(id('website-ml-note')).display !== 'none' && id('website-technical-data').textContent.includes('Combined risk score'), 'Technical view preserves raw analysis fields');
+        check(id('website-technical-data').textContent.includes(expectedActions.neutral), 'Technical view uses the same recommended action copy');
         check(id('website-technical-data').textContent.includes('Analysis confidence') &&
             id('website-technical-data').textContent.includes('50%'), 'Confidence appears only in Detailed Analysis');
         id('website-simple-view-btn').click();
@@ -92,11 +118,11 @@ window.runWebsiteCheckerChecks = async function () {
         check(requests.length === 0, 'Invalid input sends no request');
         await show(fixture());
         check(requests[0].options.headers.Authorization === 'Bearer synthetic-only', 'Bearer auth preserved');
-        check(JSON.parse(requests[0].options.body).url === 'https://example.test/', 'Submitted URL passed unchanged');
+        check(JSON.parse(requests[0].options.body).url === 'https://www.wikipedia.org/', 'Submitted URL passed unchanged');
         requests = [];
         let release;
         respond(() => new Promise(resolve => { release = resolve; }));
-        id('website-url').value = 'https://example.test/pending';
+        id('website-url').value = 'https://www.wikipedia.org/pending';
         id('website-form').dispatchEvent(new Event('submit', { cancelable: true }));
         id('website-form').dispatchEvent(new Event('submit', { cancelable: true }));
         check(requests.length === 1 && id('website-analyze').disabled, 'Duplicate submissions blocked');
@@ -131,10 +157,10 @@ window.runWebsiteCheckerChecks = async function () {
         window.setTimeout = originalTimeout;
         check(observedTimeout && id('website-input-status').textContent.includes('timed out'), 'Actual abort timeout handled without long test delay');
         check(!id('website-analyze').disabled && document.querySelector('.website-spinner').hidden, 'Timeout clears loading');
-        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'https://example.test/pasted' } });
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'https://www.wikipedia.org/pasted' } });
         id('website-paste').click();
         await wait(() => !id('website-paste').disabled);
-        check(id('website-url').value === 'https://example.test/pasted', 'Clipboard success populates exact link');
+        check(id('website-url').value === 'https://www.wikipedia.org/pasted', 'Clipboard success populates exact link');
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => { throw new Error('Denied'); } } });
         id('website-paste').click();
         await wait(() => !id('website-paste').disabled);
@@ -156,7 +182,7 @@ window.runWebsiteCheckerChecks = async function () {
         check(downloads.length === 1, 'Invalid PDF signature rejected');
         await show(fixture({ scan_id: null }));
         check(id('website-report').disabled, 'Unstored result has no misleading download');
-        check(navigations === 0 && ![...document.querySelectorAll('#website-results a[href^="http"]')].some(link => link.href.startsWith('https://example.test/')), 'Never opens or links the submitted destination');
+        check(navigations === 0 && ![...document.querySelectorAll('#website-results a[href^="http"]')].some(link => link.href.startsWith('https://www.wikipedia.org/')), 'Never opens or links the submitted destination');
         const offlineVerdict = { code: 'unable_to_verify', title: 'Unable to Verify', explanation: 'Offline rules do not establish legitimacy.', action: 'Verify the address independently.' };
         const observation = (status, expiry = 60000) => ({ provider: 'Google Safe Browsing', status, reason: status === 'threat' ? 'Potential threat reported by the provider.' : 'No known match. This is not proof of safety.', threat_types: status === 'threat' ? ['SOCIAL_ENGINEERING'] : [], checked_at: new Date().toISOString(), cache_expires_at: new Date(Date.now() + expiry).toISOString(), verdict_expires_at: new Date(Date.now() + expiry).toISOString(), cached: false });
         await show(fixture({ live_reputation: { status: 'disabled', reason: 'Disabled by configuration.' }, website_verdict: offlineVerdict, offline_verdict: offlineVerdict }));

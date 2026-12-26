@@ -223,7 +223,7 @@
         };
         const statusCopy = status => ({
             available: ['Registration data available', 'checked'],
-            checked: ['Checked offline', 'checked'], performed: ['Completed', 'checked'],
+            checked: ['Checked', 'checked'], performed: ['Completed', 'checked'],
             completed: ['Completed', 'checked'], verified: ['Passed', 'passed'], passed: ['Passed', 'passed'],
             clear: ['No known threat reported', 'checked'], not_applicable: ['Not applicable', 'neutral'],
             blocked: ['Blocked by policy', 'unavailable'], warning: ['Warning found', 'warning'],
@@ -362,7 +362,13 @@
         byId('website-verdict-label').textContent = verdict.label;
         byId('website-verdict-title').textContent = verdict.title;
         byId('website-verdict-symbol').setAttribute('d', verdict.symbol);
-        byId('website-action').textContent = overallRisk?.action || data.recommended_action;
+        const recommendedAction = ({
+            safe: 'No known security threats detected. You may proceed with caution.',
+            warning: 'Suspicious indicators detected. Avoid proceeding until the concerns are resolved.',
+            danger: 'Potential security threat detected. Do not proceed.',
+            neutral: 'Unable to complete verification. Treat this destination with caution.'
+        })[verdict.tone] || 'Unable to complete verification. Treat this destination with caution.';
+        byId('website-action').textContent = recommendedAction;
         byId('website-normalized-url').textContent = data.normalized_url;
         byId('website-ml-note').textContent = data.ml_note || 'ML output is unavailable and is not used in this verdict.';
 
@@ -372,10 +378,6 @@
         const rawAnalysisScore = overallRisk?.code === 'inconclusive' ? null : data.analysis_score;
         const validAnalysisScore = typeof rawAnalysisScore === 'number' && Number.isFinite(rawAnalysisScore)
             && rawAnalysisScore >= 0 && rawAnalysisScore <= 100;
-            byId('website-verdict-label').textContent = 'OVERALL RISK SCORE';
-byId('website-verdict-title').textContent = validAnalysisScore
-    ? rawAnalysisScore + '/100'
-    : 'Unavailable';
         const scoreBandFromValue = validAnalysisScore
             ? rawAnalysisScore < 20 ? 'safe' : rawAnalysisScore < 40 ? 'moderate'
                 : rawAnalysisScore < 60 ? 'elevated' : rawAnalysisScore < 80 ? 'high' : 'critical'
@@ -394,10 +396,6 @@ byId('website-verdict-title').textContent = validAnalysisScore
         };
         const scoreClassification = scoreClassifications[scoreBand];
         const analysisLevel = scoreClassification;
-        const scoreCard = byId('website-analysis-score-card');
-        scoreCard.hidden = true;
-        
-        scoreCard.dataset.band = scoreBand;
         const scoreIndicator = byId('website-analysis-score-indicator');
         scoreIndicator.dataset.band = scoreBand;
         byId('website-analysis-score').textContent = validAnalysisScore ? String(rawAnalysisScore) : 'Unavailable';
@@ -506,7 +504,7 @@ byId('website-verdict-title').textContent = validAnalysisScore
         addDetail(technical, 'URL scheme', scheme);
         addDetail(technical, 'Source', 'Website Link');
         addDetail(technical, 'Analysis explanation', data.explanation);
-        addDetail(technical, 'Recommended action', data.recommended_action);
+        addDetail(technical, 'Recommended action', recommendedAction);
         addDetail(technical, 'Deterministic overall risk', overallRisk ? overallRisk.level + ' — ' + overallRisk.label : 'Unavailable');
         addDetail(technical, 'Overall risk explanation', overallRisk?.explanation || 'No deterministic overall-risk classification was returned.');
         addDetail(technical, 'Live reputation response', reputation.reason);
@@ -555,7 +553,7 @@ byId('website-verdict-title').textContent = validAnalysisScore
         const disclaimer = results.querySelector('.website-simple-disclaimer, .website-verdict-footnote');
         if (disclaimer) {
             disclaimer.className = 'website-verdict-footnote';
-            disclaimer.textContent = 'Verify the address and sender before continuing. This does not guarantee safety.';
+            disclaimer.textContent = 'QR Shield provides an automated security assessment. Always use caution when accessing online destinations.';
             if (!byId('website-verdict').contains(disclaimer)) {
                 byId('website-verdict').querySelector('div').append(disclaimer);
             }

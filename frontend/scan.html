@@ -6521,9 +6521,15 @@
 
         explanation.className = "verdict-explanation";
 
-        explanation.textContent = "Recommended action: " + (isUrlContent
-            ? humanVerdict?.action || verdict.explanation
-            : humanVerdict ? humanVerdict.action : verdict.explanation);
+        const urlRecommendedAction = unsafeResult
+            ? "Potential security threat detected. Do not proceed."
+            : suspiciousResult
+                ? "Suspicious indicators detected. Avoid proceeding until the concerns are resolved."
+                : safeResult
+                    ? "No known security threats detected. You may proceed with caution."
+                    : "Unable to complete verification. Treat this destination with caution.";
+        explanation.textContent = isUrlContent ? urlRecommendedAction
+            : "Recommended action: " + (humanVerdict ? humanVerdict.action : verdict.explanation);
         explanation.textContent = explanation.textContent.replace(/ A new or unlisted threat may be missed\.$/, "");
 
         verdictCopy.append(title, explanation);
@@ -6551,7 +6557,7 @@
 
             : "The assessment is incomplete. Verify this destination before using it.";
 
-        if (!humanVerdict) verdictCopy.appendChild(plainVerdict);
+        if (!humanVerdict && !isUrlContent) verdictCopy.appendChild(plainVerdict);
 
         const verdictFootnote = document.createElement("div");
         verdictFootnote.className = "verdict-footnote";
@@ -6560,7 +6566,7 @@
         verdictFootnoteIcon.setAttribute("aria-hidden", "true");
         verdictFootnoteIcon.textContent = "i";
         const verdictFootnoteText = document.createElement("span");
-        verdictFootnoteText.textContent = "Automated checks can miss new or unlisted threats. No result is a guarantee of safety.";
+        verdictFootnoteText.textContent = "QR Shield provides an automated security assessment. Always use caution when accessing online destinations.";
         verdictFootnote.append(verdictFootnoteIcon, verdictFootnoteText);
 
         const recommendation = document.createElement("span");
@@ -6577,7 +6583,7 @@
 
             : "Recommendation: The assessment is incomplete. Verify the destination independently before proceeding.";
 
-        if (!humanVerdict) verdictCopy.append(recommendation);
+        if (!humanVerdict && !isUrlContent) verdictCopy.append(recommendation);
 
         verdictCopy.appendChild(verdictFootnote);
 

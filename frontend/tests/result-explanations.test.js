@@ -200,7 +200,7 @@ check(result.simple.includes('Threat check unavailable') && result.simple.includ
 result = render({ analysis_score: 0, analysis_score_status: 'available', analysis_risk_level: 'Low',
     risk_score: null, risk_label: 'unverified', ml_status: 'excluded', ml_phishing_probability: null,
     risk_breakdown: [], tampering_reasons: ['Synthetic overlay evidence'] });
-check(result.simple.includes('may have been altered') && result.simple.includes('Synthetic overlay evidence'),
+check(result.simple.includes('QR image integrity notice') && result.simple.includes('Synthetic overlay evidence'),
     'A valid low analysis score does not remove a genuine QR tampering warning');
 
 result = render({ ...completedDeterministic, registered_domain: 'wikipedia.org',
@@ -258,9 +258,10 @@ result = render({ final_url: 'https://example.com/' + 'long-path/'.repeat(80) })
 check(result.body.includes('long-path/'.repeat(80)));
 // Presentation-only simple/technical modes keep all original evidence in the DOM.
 result = render({ risk_label: 'unsafe', tampering_score: 30, tampering_reasons: ['Synthetic overlay evidence'] });
-check(result.body.includes("Don't enter personal or payment information")); // Original guidance is retained in details.
-check(result.banner.includes("Don't pay or log in. Verify the sender first."));
-check(result.body.includes('may have been altered'));
+check(result.banner.includes('Potential security threat detected. Do not proceed.'), 'Unsafe URL uses the unified action');
+check(!result.banner.includes("Don't enter personal or payment information") && !result.banner.includes("Don't pay or log in."),
+    'Legacy action wording is not shown beside the unified recommendation');
+check(result.body.includes('QR image integrity notice'));
 check(result.body.includes('Synthetic overlay evidence'));
 check(document.getElementById('results-card').attributes['data-result-view'] === 'simple');
 context.setResultView('technical');
@@ -268,7 +269,7 @@ check(document.getElementById('results-card').attributes['data-result-view'] ===
 check(document.getElementById('technical-view-btn').attributes['aria-pressed'] === 'true');
 check(document.getElementById('simple-view-btn').attributes['aria-pressed'] === 'false');
 result = render({ tampering_score: 0 });
-check(!result.body.includes('may have been altered'));
+check(!result.body.includes('QR image integrity notice'));
 check(document.getElementById('results-card').attributes['data-result-view'] === 'simple');
 check(context.getPlainResultReason({ ...base, domain_age_days: 2 }, true).includes('registered recently'));
 check(!context.getPlainResultReason({ ...base, domain_age_days: null }, true).includes('registered recently'));
@@ -318,25 +319,33 @@ check(result.body.includes('Unverified UPI Content'));
 check(result.body.includes('Unsupported UPI structure.'));
 // Approved presentation-only tiers; preserve exact backend values inside details.
 for (const [score, ml, rule, expected, action] of [
-    [0, 0, 0, 'Likely safe', 'You can open this.'],
-    [30, 50, 0, 'Likely safe', 'You can open this.'],
-    [31, 50, 20, 'Be careful', "Don't enter passwords or payment details. Open only if you trust the sender."],
-    [60, 70, 50, 'Be careful', "Don't enter passwords or payment details. Open only if you trust the sender."],
-    [61, 90, 60, 'Be careful', "Don't enter passwords or payment details. Open only if you trust the sender."],
-    [100, 100, 100, 'Be careful', "Don't enter passwords or payment details. Open only if you trust the sender."],
-    [30, 100, 0, "Can't tell", "Don't pay or log in. Verify the sender first."],
-    [45, 10, 60, "Can't tell", "Don't pay or log in. Verify the sender first."],
-    [null, null, 0, 'Unable to Verify', 'Verify the address and sender before continuing.'],
+    [0, 0, 0, 'Likely safe', 'No known security threats detected. You may proceed with caution.'],
+    [30, 50, 0, 'Likely safe', 'No known security threats detected. You may proceed with caution.'],
+    [31, 50, 20, 'Be careful', 'Suspicious indicators detected. Avoid proceeding until the concerns are resolved.'],
+    [60, 70, 50, 'Be careful', 'Suspicious indicators detected. Avoid proceeding until the concerns are resolved.'],
+    [61, 90, 60, 'Be careful', 'Suspicious indicators detected. Avoid proceeding until the concerns are resolved.'],
+    [100, 100, 100, 'Be careful', 'Suspicious indicators detected. Avoid proceeding until the concerns are resolved.'],
+    [30, 100, 0, "Can't tell", 'Unable to complete verification. Treat this destination with caution.'],
+    [45, 10, 60, "Can't tell", 'Unable to complete verification. Treat this destination with caution.'],
+    [null, null, 0, 'Unable to Verify', 'Unable to complete verification. Treat this destination with caution.'],
 ]) {
     result = render({ risk_score:score, ml_phishing_probability:ml, rule_score:rule });
     check(result.banner.includes(expected));
     check(result.banner.includes(action));
-    check(!/\d|%|risk score/i.test(result.banner));
+    const actionText = findClass(document.getElementById('verdict-banner'), 'verdict-explanation')?.textContent || '';
+    check(!/\d|%|risk score/i.test(actionText), 'Recommended action contains a numeric score: ' + actionText);
     check(document.getElementById('result-technical-details').open === false);
     check(document.getElementById('result-technical-body').textContent.includes('Overall analysis score'));
     context.setResultView('technical');
     check(document.getElementById('result-technical-details').open === true);
 }
+result = render({ risk_label:'unsafe', risk_score:80, ml_phishing_probability:20,
+    overall_risk:{ code:'known_dangerous', level:'HIGH', label:'DANGEROUS', tone:'danger',
+        explanation:'A known threat was reported.', action:'Do not proceed.' } });
+check(result.banner.includes('Potential security threat detected. Do not proceed.'), 'Unsafe URL uses the unified action');
+check(result.banner.includes('QR Shield provides an automated security assessment. Always use caution when accessing online destinations.'),
+    'Scanner uses the unified security disclaimer');
+check(!result.banner.includes('Automated checks can miss new or unlisted threats.'), 'Old scanner disclaimer is removed');
 for (const ml of [null, undefined, '', 'invalid', NaN, Infinity, -1, 101, true]) {
     result = render({ ml_phishing_probability:ml });
     check(result.banner.includes('Unable to Verify'), 'Missing or invalid ML value did not show Unable to Verify: ' + String(ml) + ' => ' + result.banner);
@@ -352,8 +361,9 @@ result = render({ risk_label:'unverified', risk_score:null, ml_phishing_probabil
         explanation:'Based on completed deterministic checks. No known threat was reported and no rule-based indicators were detected. This does not guarantee safety.',
         action:'You can open this.' } });
 check(result.banner.includes('Likely safe'), 'Deterministic LOW verdict is available without ML');
-check(result.banner.includes('Recommended action: You can open this.'), 'Simple verdict includes one explicit recommended action');
-check(result.banner.includes('No result is a guarantee of safety.'), 'Safe result retains a short safety reminder');
+check(result.banner.includes('No known security threats detected. You may proceed with caution.'), 'Safe verdict uses the unified action');
+check(result.banner.includes('QR Shield provides an automated security assessment. Always use caution when accessing online destinations.'),
+    'Safe scanner result uses the unified security disclaimer');
 check(result.body.includes('LOW') && result.body.includes('NO KNOWN THREATS'));
 check(result.body.includes('Combined risk score') && result.body.includes('Unavailable'),
     'Unavailable combined score remains separate from deterministic classification');
@@ -393,7 +403,7 @@ result = render({ decoded_content:'https://expired.badssl.com/', final_url:'http
     live_reputation:{status:'disabled',reason:'Not checked.'} });
 check(result.banner.includes("Can't tell") && !result.banner.includes('Likely safe'),
     'Zero available-check score cannot override an inconclusive overall assessment');
-check(!result.body.includes('Likely safe') && result.body.includes('Risk Score unavailable'),
+check(!result.body.includes('Likely safe') && /Risk Score unavailable/i.test(result.body),
     'Incomplete evidence does not display a misleading zero risk score');
 result = render({ decoded_content:'https://expired.badssl.com/', final_url:'https://expired.badssl.com/',
     analysis_score:20, analysis_score_status:'available', analysis_risk_level:'Moderate',

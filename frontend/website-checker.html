@@ -228,27 +228,9 @@
 
     <section class="card website-results" id="website-results" data-result-view="simple" aria-labelledby="website-verdict-title" hidden>
 
-        <div class="website-verdict" id="website-verdict" data-tone="neutral">
+        <div class="website-verdict has-risk-score" id="website-verdict" data-tone="neutral">
 
             <span class="website-verdict-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v5c0 5-4 8-8 10-4-2-8-5-8-10V6Z"/><path id="website-verdict-symbol" d="M9.5 9a2.5 2.5 0 1 1 4.4 1.6c-.9.5-1.9.9-1.9 2.4m0 3h.01"/></svg></span>
-
-            <div><p class="website-verdict-label" id="website-verdict-label"></p><h2 id="website-verdict-title" tabindex="-1"></h2><p id="website-explanation"></p><p class="website-action" id="website-action"></p></div>
-
-        </div>
-
-        <div class="website-view-toggle" role="group" aria-label="Result detail level">
-
-            <button type="button" id="website-simple-view-btn" aria-controls="website-result-content" aria-pressed="true">Simple view</button>
-
-            <button type="button" id="website-technical-view-btn" aria-controls="website-result-content" aria-pressed="false">Technical view</button>
-
-        </div>
-
-        <div id="website-result-content">
-
-        <div class="website-address"><span>Analyzed website</span><p id="website-normalized-url"></p></div>
-
-        <section class="website-analysis-score" id="website-analysis-score-card" aria-label="QR Shield analysis score">
 
             <div class="qrs-risk-score-indicator website-risk-score-indicator" id="website-analysis-score-indicator" data-band="unavailable" role="img" aria-label="Risk Score unavailable. Risk classification unavailable.">
                 <span class="qrs-risk-score-label">Risk Score</span>
@@ -265,9 +247,28 @@
                 <strong class="qrs-risk-score-classification" id="website-analysis-risk-level">Risk classification unavailable</strong>
             </div>
 
-            <p class="website-analysis-score-note">Higher scores mean more detected risk signals. This is not a probability, and unavailable checks have not passed.</p>
+            <div class="website-verdict-copy">
+                <p class="website-verdict-label" id="website-verdict-label"></p>
+                <h2 id="website-verdict-title" tabindex="-1"></h2>
+                <p id="website-explanation"></p>
+                <p class="website-action" id="website-action"></p>
+                <p class="website-analysis-score-note">Higher scores mean more detected risk signals. This is not a probability, and unavailable checks have not passed.</p>
+                <p class="website-verdict-footnote" id="website-verdict-footnote">QR Shield provides an automated security assessment. Always use caution when accessing online destinations.</p>
+            </div>
 
-        </section>
+        </div>
+
+        <div class="website-view-toggle" role="group" aria-label="Result detail level">
+
+            <button type="button" id="website-simple-view-btn" aria-controls="website-result-content" aria-pressed="true">Simple view</button>
+
+            <button type="button" id="website-technical-view-btn" aria-controls="website-result-content" aria-pressed="false">Technical view</button>
+
+        </div>
+
+        <div id="website-result-content">
+
+        <div class="website-address"><span>Analyzed website</span><p id="website-normalized-url"></p></div>
 
         <section class="website-simple-security" aria-labelledby="website-simple-security-title">
 
@@ -278,8 +279,6 @@
             <ul id="website-simple-checks" class="website-simple-checks"></ul>
 
             <p id="website-simple-uncertainty" class="website-simple-uncertainty" hidden>Some checks were not available. Unavailable checks have not passed.</p>
-
-            <p class="website-simple-disclaimer">This result does not confirm that the destination is safe. Verify the address and sender before continuing.</p>
 
         </section>
 
