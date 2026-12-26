@@ -272,15 +272,6 @@
         addOnce(controlledDemo ? 'Simulation indicators' : 'Address warning signs',
             controlledDemo ? 'Illustrative indicators' : findings.length ? 'Warning signs found' : 'None reported by available checks',
             controlledDemo || findings.length ? 'warning' : 'checked', findings.join(', '));
-        const unavailable = data.security_checks.some(item => !/\bml\b|machine learning/i.test(item.name)
-            && !(item.name === 'Domain registration / RDAP' && registrationAvailable)
-            && ['unavailable', 'not_checked', 'blocked', 'disabled'].includes(String(item.status).toLowerCase())) ||
-            data.unavailable_checks.some(item => !/\bml\b|machine learning/i.test(item)
-                && !(registrationAvailable && /domain registration|rdap/i.test(item)));
-        byId('website-simple-uncertainty').hidden = controlledDemo ? false : !unavailable;
-        byId('website-simple-uncertainty').textContent = controlledDemo
-            ? 'DNS, reputation, TLS, redirect, and RDAP checks were not performed for this controlled demo.'
-            : 'Some checks were not available. Unavailable checks have not passed.';
         byId('website-simple-message').textContent = controlledDemo
             ? 'This is a controlled phishing simulation. The indicators below are illustrative and are not findings from live URL analysis.'
             : 'The statuses below show which checks were available. A completed check does not guarantee safety.';
@@ -546,6 +537,11 @@
         const renderedChecks = Array.from(simpleChecks.querySelectorAll(':scope > li'));
         const unavailableCount = renderedChecks.filter(row => row.querySelector('[data-status="unavailable"]')).length;
         const warningCount = renderedChecks.filter(row => row.querySelector('[data-status="warning"], [data-status="failed"], [data-status="threat"]')).length;
+        const uncertainty = byId('website-simple-uncertainty');
+        uncertainty.hidden = !controlledDemo && unavailableCount === 0;
+        uncertainty.textContent = controlledDemo
+            ? 'DNS, reputation, TLS, redirect, and RDAP checks were not performed for this controlled demo.'
+            : 'Some checks were not available. Unavailable checks have not passed.';
         const summary = node('div', null, 'result-summary-chips');
         [
             renderedChecks.length - unavailableCount + ' checks completed',

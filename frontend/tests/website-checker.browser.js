@@ -59,9 +59,34 @@ window.runWebsiteCheckerChecks = async function () {
         check(!id('website-explanation') && !document.querySelector('.website-analysis-score-note'),
             'Result card omits the redundant explanation paragraphs');
         check(id('website-simple-checks').textContent.includes('Address format') && id('website-simple-checks').textContent.includes('Not available'), 'Simple view summarizes real available and unavailable checks');
+        check(!id('website-simple-uncertainty').hidden
+            && id('website-simple-uncertainty').textContent === 'Some checks were not available. Unavailable checks have not passed.',
+            'A result with one or more unavailable checks keeps the cautionary notice');
         check(id('website-simple-checks').textContent.includes('Checked') && !id('website-simple-checks').textContent.includes('Checked offline'),
             'Successfully completed offline rule checks use the concise Checked label');
         check(id('website-results').querySelectorAll('.result-summary-chip').length === 3, 'Completed, unavailable and warning counts remain visible');
+        await show(fixture({
+            risk_label: 'safe',
+            website_verdict: { code: 'no_known_threats' },
+            overall_risk: overallRisk('low', 'LOW', 'NO KNOWN THREATS', 'safe',
+                'Completed deterministic checks found no known threat.', 'Check the address and sender.'),
+            live_reputation: observation('clear'),
+            analysis_confidence_basis: { completed_checks: 5, unavailable_checks: 0, excluded_not_applicable_checks: 1 },
+            security_checks: [
+                { name: 'URL structure', status: 'checked', detail: 'Checked.' },
+                { name: 'HTTPS certificate', status: 'verified', detail: 'Certificate verified.' },
+                { name: 'Redirect analysis', status: 'completed', detail: 'Completed.' },
+                { name: 'Domain registration / RDAP', status: 'not_applicable', detail: 'Not applicable.' },
+                { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat reported.' },
+                { name: 'Experimental ML', status: 'not_checked', detail: 'Excluded by configuration.' }
+            ],
+            unavailable_checks: ['Experimental ML']
+        }));
+        const zeroUnavailableSummary = id('website-results').querySelector('.result-summary-chips').textContent;
+        check(zeroUnavailableSummary.includes('0 not available')
+            && id('website-simple-uncertainty').hidden
+            && !id('website-simple-security').textContent.includes('Some checks were not available.'),
+            'Zero displayed unavailable checks hides all simple-view unavailable-check warnings');
         check(!/Experimental ML|70\/30|Scoring status|rule-based points|Provider timed out/.test(id('website-simple-checks').textContent), 'Simple security summary hides implementation details');
         check(getComputedStyle(id('website-ml-note')).display === 'none' && getComputedStyle(document.querySelector('.website-technical')).display === 'none', 'Technical-only content is hidden in Simple view');
         id('website-technical-view-btn').click();
