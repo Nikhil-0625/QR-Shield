@@ -5060,11 +5060,12 @@
 
         if (data.https_valid === false) return { text: "TLS verification failed", tone: "bad" };
 
-        const state = data.https_check_status || data.https_check_details?.status;
+        const state = String(data.https_check_status || data.https_check_details?.status || "").toLowerCase();
         if (state === "blocked") return { text: "Check blocked by policy", tone: "warn" };
         if (state === "not_applicable") return { text: "TLS check not applicable", tone: "warn" };
         if (state === "failed") return { text: "TLS verification failed", tone: "bad" };
-        return { text: state === "not_performed" ? "Check not performed" : "Verification unavailable", tone: "warn" };
+        if (["not_performed", "not_checked", "disabled"].includes(state)) return { text: "Not checked", tone: "warn" };
+        return { text: "Unavailable", tone: "warn" };
 
     }
 
@@ -5738,8 +5739,8 @@
             };
             const checkStatuses = {
                 checked: ["Checked", "neutral"],
-                completed: ["Completed", "neutral"],
-                performed: ["Completed", "neutral"],
+                completed: ["Checked", "neutral"],
+                performed: ["Checked", "neutral"],
                 passed: ["Passed", "passed"],
                 verified: ["Passed", "passed"],
                 available: ["Available", "neutral"],
@@ -5747,16 +5748,17 @@
                 failed: ["Failed", "warning"],
                 threat: ["Threat detected", "threat"],
                 clear: ["No known threat reported", "neutral"],
-                unavailable: ["Not available", "unavailable"],
+                unavailable: ["Unavailable", "unavailable"],
                 blocked: ["Blocked by policy", "unavailable"],
                 not_checked: ["Not checked", "unavailable"],
+                not_performed: ["Not checked", "unavailable"],
                 disabled: ["Not checked", "unavailable"],
                 not_applicable: ["Not applicable", "neutral"]
             };
             data.security_checks.forEach(item => {
                 if (!item || typeof item.name !== "string" || /\bml\b|machine learning/i.test(item.name)) return;
                 const status = String(item.status || "").toLowerCase();
-                let [value, state] = checkStatuses[status] || ["Not available", "unavailable"];
+                let [value, state] = checkStatuses[status] || ["Unavailable", "unavailable"];
                 const label = checkLabels[item.name] || item.name;
                 const isRegistrationCheck = item.name === "Domain registration / RDAP";
                 if (isRegistrationCheck && registrationAvailable
@@ -5776,7 +5778,7 @@
             const available = ["available", "performed"].includes(state);
             add("Domain information", available ? "Available"
                 : state === "not_applicable" ? "Not applicable"
-                : state === "disabled" ? "Not checked" : "Not available",
+                : ["disabled", "not_checked", "not_performed"].includes(state) ? "Not checked" : "Unavailable",
                 available || state === "not_applicable" ? "neutral" : "unavailable",
                 available ? getDomainRegistrationSummary(data, registration) : registration.reason || "");
         }
@@ -5791,14 +5793,14 @@
 
                 threat: ["Threat detected", "threat"], clear: ["No known threat reported", "neutral"],
 
-                disabled: ["Not checked", "unavailable"], unavailable: ["Threat check unavailable", "unavailable"]
+                disabled: ["Not checked", "unavailable"], unavailable: ["Unavailable", "unavailable"]
 
             };
 
-            const [value, tone] = states[reputationStatus] || ["Not available", "unavailable"];
+            const [value, tone] = states[reputationStatus] || ["Unavailable", "unavailable"];
 
             add("Known threat check", value, tone,
-                reputationStatus === "unavailable" ? "Threat check unavailable. No safe result was reported." : "");
+                reputationStatus === "unavailable" ? "The threat check was unavailable. No safe result was reported." : "");
 
         }
 
@@ -5810,24 +5812,29 @@
 
         else if (scheme === "https:" && (data.https_valid === true || data.https_check_status === "completed" || data.https_check_status === "verified")) add("HTTPS certificate", "Passed", "passed", data.https_check_details?.reason);
 
-        else if (scheme === "https:" && (data.https_valid === false || data.https_check_status === "failed" || data.https_check_status === "tls_failed")) add("HTTPS certificate", "Failed", "warning", data.https_check_details?.reason);
+        else if (scheme === "https:" && (data.https_valid === false || ["failed", "tls_failed"].includes(String(data.https_check_status || "").toLowerCase()))) add("HTTPS certificate", "Failed", "warning", data.https_check_details?.reason);
 
-        else if (scheme === "https:" && data.https_check_status === "blocked") add("HTTPS certificate", "Blocked by policy", "unavailable", data.https_check_details?.reason);
+        else if (scheme === "https:" && String(data.https_check_status || "").toLowerCase() === "blocked") add("HTTPS certificate", "Blocked by policy", "unavailable", data.https_check_details?.reason);
 
-        else if (scheme === "https:" && data.https_check_status === "not_applicable") add("HTTPS certificate", "Not applicable", "neutral", data.https_check_details?.reason);
+        else if (scheme === "https:" && String(data.https_check_status || "").toLowerCase() === "not_applicable") add("HTTPS certificate", "Not applicable", "neutral", data.https_check_details?.reason);
 
-        else if (data.https_check_status || data.https_valid === null) add("HTTPS certificate", "Not available", "unavailable", data.https_check_details?.reason);
+        else if (scheme === "https:" && ["not_checked", "not_performed", "disabled"].includes(String(data.https_check_status || "").toLowerCase())) add("HTTPS certificate", "Not checked", "unavailable", data.https_check_details?.reason);
+
+        else if (scheme === "https:") add("HTTPS certificate", "Unavailable", "unavailable", data.https_check_details?.reason || "The TLS certificate check did not return a result.");
 
         const redirectStatus = data.redirect_check_status;
 
         if (typeof redirectStatus === "string") {
 
-            const completed = redirectStatus.toLowerCase() === "completed";
+            const state = redirectStatus.toLowerCase();
+            const completed = state === "completed";
+            const hasRedirectCount = Number.isInteger(data.redirect_count) && data.redirect_count >= 0;
             const value = completed
-                ? `Checked — ${data.redirect_count} redirect${data.redirect_count === 1 ? "" : "s"}`
-                : redirectStatus === "blocked" ? "Blocked by policy"
-                : redirectStatus === "failed" ? "Check failed" : "Not available";
-            add("Redirect analysis", value, completed ? "neutral" : "unavailable", data.redirect_check_details?.reason);
+                ? hasRedirectCount ? `Checked — ${data.redirect_count} redirect${data.redirect_count === 1 ? "" : "s"}` : "Checked — redirect count unavailable"
+                : state === "blocked" ? "Blocked by policy"
+                : state === "failed" ? "Failed"
+                : ["not_checked", "not_performed", "disabled"].includes(state) ? "Not checked" : "Unavailable";
+            add("Redirect analysis", value, completed ? "neutral" : state === "failed" ? "warning" : "unavailable", data.redirect_check_details?.reason);
 
         }
 
@@ -5866,7 +5873,7 @@
 
             const match = missingLabels.find(candidate => candidate.match.test(item));
 
-            if (match) add(match.label, "Not available", "unavailable");
+            if (match) add(match.label, "Unavailable", "unavailable");
 
         }
 
@@ -5879,7 +5886,7 @@
             const noteTitle = document.createElement("strong");
             noteTitle.textContent = "Important";
             const noteText = document.createElement("span");
-            noteText.textContent = "Some checks were not available. Unavailable checks have not passed. Verify the address and sender before sharing sensitive information.";
+            noteText.textContent = "Some checks were unavailable. Unavailable checks have not passed. Verify the address and sender before sharing sensitive information.";
             note.append(noteTitle, noteText);
             section.appendChild(note);
         }
@@ -6637,21 +6644,21 @@
 
             const expiredThreat = data.live_reputation?.status === "threat"
                 && getCurrentReputationStatus(data) === "unavailable";
-            const evidenceIncomplete = getCurrentOverallRisk(data)?.code === "inconclusive";
-            const rawScore = expiredThreat || evidenceIncomplete ? null : data.analysis_score;
+            const hasScore = data.analysis_score_status === "available"
+                && typeof data.analysis_score === "number" && Number.isFinite(data.analysis_score)
+                && data.analysis_score >= 0 && data.analysis_score <= 100;
 
-            const hasScore = typeof rawScore === "number" && Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 100;
-
-            const score = hasScore ? rawScore : null;
+            const score = hasScore ? data.analysis_score : null;
             const scoreBand = hasScore ? score < 20 ? "safe" : score < 40 ? "moderate"
                 : score < 60 ? "elevated" : score < 80 ? "high" : "critical" : "unavailable";
-            const scoreClassification = {
+            const scoreClassification = hasScore && ["Low", "Moderate", "Elevated", "High", "Critical"].includes(data.analysis_risk_level)
+                ? data.analysis_risk_level : ({
                 safe: "Likely safe",
                 moderate: "Moderate risk",
                 elevated: "Elevated risk",
                 high: "High risk",
                 critical: "Critical risk"
-            }[scoreBand] || "Risk classification unavailable";
+            }[scoreBand] || "Risk classification unavailable");
 
             const scoreIndicator = createRiskScoreIndicator(score, scoreBand, scoreClassification);
             title.hidden = true;
@@ -6671,7 +6678,7 @@
             const hasLegacyScore = legacyScore !== null;
 
             const label = String(data.risk_label || "Unavailable").toLowerCase();
-            const analysisLevel = !expiredThreat && ["Low", "Moderate", "Elevated", "High", "Critical"].includes(data.analysis_risk_level)
+            const analysisLevel = ["Low", "Moderate", "Elevated", "High", "Critical"].includes(data.analysis_risk_level)
                 ? data.analysis_risk_level
                 : hasScore ? score >= 80 ? "Critical" : score >= 60 ? "High" : score >= 40 ? "Elevated" : score >= 20 ? "Moderate" : "Low" : null;
 
@@ -7264,6 +7271,14 @@
 
         const analysisUnavailable = isUrlContent && assessment.unavailable.length > 0;
 
+        const hasAvailableAnalysisScore = isUrlContent && data.analysis_score_status === "available"
+            && typeof data.analysis_score === "number" && Number.isFinite(data.analysis_score)
+            && data.analysis_score >= 0 && data.analysis_score <= 100;
+
+        const availableScoreNotice = hasAvailableAnalysisScore && analysisUnavailable
+            ? " The displayed analysis score reflects available evidence only; unavailable checks have not passed, and the score does not establish that the destination is safe."
+            : "";
+
         const scoreUnavailable = isUrlContent && (data.analysis_score === null || data.analysis_score === undefined ||
             data.analysis_score_status === "unavailable") && (data.risk_score === null || data.risk_score === undefined ||
 
@@ -7301,6 +7316,8 @@
             "No additional findings were reported by the available checks.") + redirectObservation +
 
                 (analysisUnavailable ? " Some deterministic checks are unavailable; unavailable does not mean passed." : "") +
+
+                availableScoreNotice +
 
                 scoreUnavailableNotice +
 
@@ -7451,7 +7468,7 @@
         summaryChips.className = "result-summary-chips";
         [
             renderedChecks.length - unavailableCount + " checks completed",
-            unavailableCount + " not available",
+            unavailableCount + " unavailable",
             warningCount + " warnings"
         ].forEach(text => {
             const chip = document.createElement("span");

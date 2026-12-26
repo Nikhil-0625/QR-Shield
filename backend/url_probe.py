@@ -143,6 +143,7 @@ def validate_target(value, deadline=None):
 
 def _open_raw_socket(target, deadline):
     last_error = None
+    last_attempt_timed_out = False
     for family, sockaddr in target.addresses[:3]:
         raw = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
         try:
@@ -150,10 +151,21 @@ def _open_raw_socket(target, deadline):
             raw.connect(sockaddr)
             raw.settimeout(_remaining(deadline, READ_TIMEOUT))
             return raw
-        except (OSError, ProbeError) as error:
+        except ProbeError:
+            raw.close()
+            raise
+        except TimeoutError as error:
             raw.close()
             last_error = error
-    raise ProbeError("unavailable", "A bounded connection to the validated destination could not be completed.") from last_error
+            last_attempt_timed_out = True
+        except OSError as error:
+            raw.close()
+            last_error = error
+            last_attempt_timed_out = False
+    reason = ("The bounded connection to the validated destination timed out."
+              if last_attempt_timed_out else
+              "A bounded connection to the validated destination could not be completed.")
+    raise ProbeError("unavailable", reason) from last_error
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
@@ -225,6 +237,23 @@ def _request_once(target, method, headers, deadline):
         connection.close()
 
 
+def _certificate_validation_reason(error):
+    """Describe verified certificate failures without guessing from the URL."""
+    code = getattr(error, "verify_code", None)
+    message = str(getattr(error, "verify_message", "") or "").strip().lower()
+    if code == 10 or (code is None and "certificate has expired" in message):
+        return "The TLS certificate has expired."
+    if code == 9 or (code is None and "certificate is not yet valid" in message):
+        return "The TLS certificate is not yet valid."
+    if code == 62 or (code is None and "hostname mismatch" in message):
+        return "The TLS certificate does not match the destination hostname."
+    if code in {18, 19, 20, 21}:
+        return "The TLS certificate chain could not be trusted because it is self-signed or incomplete."
+    if isinstance(code, int) and not isinstance(code, bool):
+        return f"The TLS certificate could not be validated (verification code {code})."
+    return "The TLS certificate or destination hostname could not be validated."
+
+
 def _request_headers(target, deadline):
     """HEAD first, then a one-byte Range GET only when HEAD is unsupported."""
     headers = {
@@ -245,7 +274,7 @@ def _request_headers(target, deadline):
     except ProbeError:
         raise
     except ssl.SSLCertVerificationError as error:
-        raise ProbeError("failed", "The destination TLS certificate could not be validated.") from error
+        raise ProbeError("failed", _certificate_validation_reason(error)) from error
     except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as error:
         raise ProbeError("unavailable", "A bounded response-header check could not be completed.") from error
 
@@ -286,13 +315,21 @@ def check_https(url, allow_network=True):
     except ProbeError as error:
         return {"status": error.status, "valid": None, "reason": error.reason,
                 "hostname": _display_hostname(url)}
-    except ssl.SSLCertVerificationError:
+    except ssl.SSLCertVerificationError as error:
         return {"status": "failed", "valid": False,
-                "reason": "The destination TLS certificate or hostname did not validate.",
+                "reason": _certificate_validation_reason(error),
                 "hostname": _display_hostname(url)}
-    except (OSError, ssl.SSLError, http.client.HTTPException, ValueError, TypeError):
+    except TimeoutError:
         return {"status": "unavailable", "valid": None,
-                "reason": "TLS validation could not be completed within the check limits.",
+                "reason": "The TLS check timed out before certificate validation could be completed.",
+                "hostname": _display_hostname(url)}
+    except ssl.SSLError:
+        return {"status": "failed", "valid": False,
+                "reason": "The TLS handshake failed before certificate validity could be determined.",
+                "hostname": _display_hostname(url)}
+    except (OSError, http.client.HTTPException, ValueError, TypeError):
+        return {"status": "unavailable", "valid": None,
+                "reason": "The TLS check could not be completed; certificate validity is unavailable.",
                 "hostname": _display_hostname(url)}
 
 

@@ -108,7 +108,7 @@ check(result.body.includes('30'));
 check(result.simple.includes('Security Checks'));
 check(result.simple.includes('HTTPS certificate'));
 check(!/Experimental ML|70\/30|rule-based points|Scoring status|Overall Risk|100%/.test(result.simple));
-result = render({ analysis_score: 78, analysis_risk_level: 'High', analysis_confidence: 60,
+result = render({ analysis_score: 78, analysis_score_status: 'available', analysis_risk_level: 'High', analysis_confidence: 60,
     analysis_confidence_basis: { completed_checks: 3, unavailable_checks: 2, excluded_not_applicable_checks: 1 },
     security_checks: [
         { name: 'HTTPS certificate', status: 'failed', detail: 'TLS validation failed.' },
@@ -121,7 +121,7 @@ check(findClass(document.getElementById('result-rows'), 'risk-badge')?.textConte
     'QR score displays the five-level risk classification');
 check(result.simple.includes('Scanned URL') && result.simple.includes('https://www.wikipedia.org/'),
     'Scanned URL is visible before opening in the simple result view');
-check(result.simple.includes('Failed') && result.simple.includes('Not available') && result.simple.includes('No known threat reported'),
+check(result.simple.includes('Failed') && result.simple.includes('Unavailable') && result.simple.includes('No known threat reported'),
     'Simple QR explanation distinguishes failed and unavailable checks from no threat matches');
 check(!result.simple.includes('Analysis confidence'),
     'Analysis confidence is hidden from the simple QR result');
@@ -160,6 +160,21 @@ check(!result.body.includes('Analysis Incomplete'), 'Excluded ML does not mark c
 check(result.body.includes('combined risk score is unavailable because experimental ML was not used'), 'Score unavailability is attributed specifically to excluded ML');
 check(result.body.includes('Not used; experimental ML is disabled.'), 'Technical details state that experimental ML was not used');
 check(result.body.includes('does not verify legitimacy or guarantee safety'), 'No-match safety limitation remains visible');
+const zeroRedirectRow = findSection(document.getElementById('result-rows'), 'URL Analysis')?.sectionRows.find(row => row.label === 'Redirect Hops');
+check(zeroRedirectRow?.value === 0 && result.body.includes('0 redirects'),
+    'A completed redirect check preserves the legitimate numeric zero count');
+const summaryChipText = findClass(document.getElementById('results-card'), 'result-summary-chips')?.textContent || '';
+check(summaryChipText.includes('0 unavailable') && !summaryChipText.includes('0 not available'),
+    'No unavailable checks are phrased as "0 not available"');
+result = render({ ...completedDeterministic, https_valid: null, https_check_status: 'not_checked',
+    security_checks: [
+        { name: 'HTTPS certificate', status: 'not_checked', detail: 'Offline policy prevented TLS verification.' },
+        { name: 'Redirect analysis', status: 'not_checked', detail: 'Offline policy prevented redirect analysis.' }
+    ], redirect_check_status: 'not_checked', redirect_count: 0, live_reputation: { status: 'disabled' } });
+check(result.simple.includes('Not checked') && !result.simple.includes('TLS verification failed'),
+    'Not-checked TLS and redirect checks are not shown as failures');
+check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null, https_check_status: 'failed' }).text === 'TLS verification failed',
+    'A failed TLS check remains distinct from unavailable and not checked states');
 
 const rdapAvailable = {
     status: 'available', registered_domain: 'wikipedia.org', registrar: 'Example Registrar',
@@ -194,7 +209,7 @@ check(result.banner.includes('Likely safe') && !result.banner.includes('Unable t
 check(findClass(document.getElementById('result-rows'), 'risk-score')?.textContent === '0'
     && findClass(document.getElementById('result-rows'), 'risk-badge')?.textContent === 'Low Risk',
     'Analysis score zero and Low classification are displayed as valid values');
-check(result.simple.includes('Threat check unavailable') && result.simple.includes('Unavailable checks have not passed'),
+check(result.simple.includes('Known threat check') && result.simple.includes('Unavailable checks have not passed'),
     'Unavailable checks remain explicit and separate from the analysis verdict');
 
 result = render({ analysis_score: 0, analysis_score_status: 'available', analysis_risk_level: 'Low',
@@ -241,8 +256,8 @@ check(context.getTransportStatus({ final_url: 'http://example.com/', https_valid
 check(!context.getAssessmentContext({ ...base, final_url: 'http://example.com/', https_valid: null }).unavailable.includes('HTTPS validation'));
 check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: true }).text === 'HTTPS verified');
 check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: false }).text === 'TLS verification failed');
-check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null }).text === 'Verification unavailable');
-check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null, https_check_status: 'not_performed' }).text === 'Check not performed');
+check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null }).text === 'Unavailable');
+check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null, https_check_status: 'not_performed' }).text === 'Not checked');
 result = render({ domain: 'paypal-login.example.com', registered_domain: 'example.com',
     final_url: 'http://paypal-login.example.com/verify', rule_score: 55,
     risk_label: 'suspicious', risk_score: 56, ml_phishing_probability: 57.54,
@@ -395,6 +410,7 @@ check(result.banner.includes("Can't tell"), 'Incomplete deterministic evidence i
 check(result.body.includes('INCONCLUSIVE') && result.body.includes('EVIDENCE UNAVAILABLE'));
 result = render({ decoded_content:'https://expired.badssl.com/', final_url:'https://expired.badssl.com/',
     analysis_score:0, analysis_score_status:'available', analysis_risk_level:'Low',
+    analysis_confidence:67, analysis_confidence_basis:{ completed_checks:2, unavailable_checks:3, excluded_not_applicable_checks:0 },
     risk_label:'unverified', risk_score:null, ml_phishing_probability:null,
     https_valid:null, https_check_status:'unavailable',
     security_checks:[{name:'HTTPS certificate',status:'unavailable',detail:'TLS check blocked'}],
@@ -403,8 +419,27 @@ result = render({ decoded_content:'https://expired.badssl.com/', final_url:'http
     live_reputation:{status:'disabled',reason:'Not checked.'} });
 check(result.banner.includes("Can't tell") && !result.banner.includes('Likely safe'),
     'Zero available-check score cannot override an inconclusive overall assessment');
-check(!result.body.includes('Likely safe') && /Risk Score unavailable/i.test(result.body),
-    'Incomplete evidence does not display a misleading zero risk score');
+check(findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-value')?.textContent === '0'
+    && findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-classification')?.textContent === 'Low',
+    'An available zero analysis score and backend Low classification remain visible with an inconclusive verdict');
+check(result.banner.includes('Unable to complete verification. Treat this destination with caution.'),
+    'The cautionary action remains with the inconclusive verdict');
+check(result.body.includes('available evidence only') && result.body.includes('does not establish that the destination is safe'),
+    'An available score is qualified when important checks remain unavailable');
+check(result.body.includes('TLS check blocked') && !result.body.includes('Certificate expired.'),
+    'An unavailable TLS check is not inferred to be an expired certificate from the URL');
+check(findSection(document.getElementById('result-rows'), 'Analysis Confidence')?.textContent.includes('67%'),
+    'Analysis confidence remains available in technical details');
+result = render({ decoded_content:'https://expired.badssl.com/', final_url:'https://expired.badssl.com/',
+    analysis_score:null, analysis_score_status:'unavailable', analysis_risk_level:'Unavailable',
+    risk_label:'unverified', risk_score:null, ml_phishing_probability:null,
+    https_valid:null, https_check_status:'unavailable',
+    overall_risk:{ code:'inconclusive', level:'INCONCLUSIVE', label:'EVIDENCE UNAVAILABLE', tone:'neutral',
+        explanation:'Important checks could not complete.', action:'Verify independently.' },
+    live_reputation:{status:'disabled',reason:'Not checked.'} });
+check(findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-value')?.textContent === 'Unavailable'
+    && findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-classification')?.textContent === 'Risk classification unavailable',
+    'A genuinely unavailable analysis score is not replaced with zero or a classification');
 result = render({ decoded_content:'https://expired.badssl.com/', final_url:'https://expired.badssl.com/',
     analysis_score:20, analysis_score_status:'available', analysis_risk_level:'Moderate',
     risk_label:'unverified', risk_score:null, ml_phishing_probability:null, https_valid:false,
@@ -414,6 +449,11 @@ result = render({ decoded_content:'https://expired.badssl.com/', final_url:'http
         explanation:'Other checks could not complete.', action:'Verify independently.' },
     live_reputation:{status:'disabled',reason:'Not checked.'} });
 check(result.banner.includes('Be careful'), 'Explicit TLS failure overrides an inconclusive verdict');
+check(findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-value')?.textContent === '20'
+    && findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-classification')?.textContent === 'Moderate',
+    'A confirmed failed TLS check does not suppress an available analysis score and backend level');
+check(result.body.includes('Certificate expired.'),
+    'The reported failed TLS status remains distinct from a blocked or unavailable check');
 result = render({ risk_label:'unverified', risk_score:null, ml_phishing_probability:null,
     live_reputation:reputation('clear'), offline_verdict:{ code:'unable_to_verify' } });
 check(result.banner.includes('No Known Threats Detected'));

@@ -15,6 +15,13 @@ def target(url):
     return url_probe.Target(url, scheme, host, port, host, "/", ((socket.AF_INET, ("8.8.8.8", port)),))
 
 
+def verification_error(code, message):
+    error = ssl.SSLCertVerificationError(1, message)
+    error.verify_code = code
+    error.verify_message = message
+    return error
+
+
 class ImmediateFuture:
     def __init__(self, value):
         self.value = value
@@ -65,6 +72,46 @@ class URLProbeTests(unittest.TestCase):
         self.assertEqual(created.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(created.check_hostname)
 
+    def test_expired_certificate_is_reported_only_for_confirmed_expiry_code(self):
+        connection = Mock()
+        connection.connect.side_effect = verification_error(10, "certificate has expired")
+        with patch.object(url_probe, "validate_target", return_value=target("https://public.example.net/")), \
+             patch.object(url_probe, "_PinnedHTTPSConnection", return_value=connection):
+            result = url_probe.check_https("https://public.example.net/")
+        self.assertEqual((result["status"], result["valid"]), ("failed", False))
+        self.assertEqual(result["reason"], "The TLS certificate has expired.")
+
+    def test_other_certificate_failures_are_not_mislabeled_expired(self):
+        cases = (
+            (62, "hostname mismatch", "does not match the destination hostname"),
+            (18, "self-signed certificate", "self-signed or incomplete"),
+        )
+        for code, message, expected in cases:
+            with self.subTest(code=code):
+                connection = Mock()
+                connection.connect.side_effect = verification_error(code, message)
+                with patch.object(url_probe, "validate_target", return_value=target("https://public.example.net/")), \
+                     patch.object(url_probe, "_PinnedHTTPSConnection", return_value=connection):
+                    result = url_probe.check_https("https://public.example.net/")
+                self.assertEqual((result["status"], result["valid"]), ("failed", False))
+                self.assertIn(expected, result["reason"])
+                self.assertNotIn("expired", result["reason"].lower())
+
+    def test_blocked_and_unavailable_tls_checks_remain_distinct(self):
+        with patch.object(url_probe, "validate_target",
+                          side_effect=url_probe.ProbeError("blocked", "Synthetic private destination blocked.")):
+            blocked = url_probe.check_https("https://public.example.net/")
+        self.assertEqual((blocked["status"], blocked["valid"]), ("blocked", None))
+        self.assertIn("blocked", blocked["reason"].lower())
+
+        connection = Mock()
+        connection.connect.side_effect = ConnectionRefusedError("synthetic")
+        with patch.object(url_probe, "validate_target", return_value=target("https://public.example.net/")), \
+             patch.object(url_probe, "_PinnedHTTPSConnection", return_value=connection):
+            unavailable = url_probe.check_https("https://public.example.net/")
+        self.assertEqual((unavailable["status"], unavailable["valid"]), ("unavailable", None))
+        self.assertIn("certificate validity is unavailable", unavailable["reason"])
+
     def test_pinned_tls_connection_uses_numeric_peer_and_original_hostname_for_sni(self):
         connection = url_probe._PinnedHTTPSConnection(
             target("https://public.example.net/"), url_probe.time.monotonic() + 2
@@ -92,6 +139,24 @@ class URLProbeTests(unittest.TestCase):
             result = url_probe.check_https("https://public.example.net/")
         self.assertEqual(result["status"], "unavailable")
         self.assertIsNone(result["valid"])
+        self.assertIn("timed out", result["reason"])
+
+        raw = Mock()
+        raw.connect.side_effect = TimeoutError("synthetic connect timeout")
+        with patch.object(url_probe.socket, "socket", return_value=raw), \
+             self.assertRaises(url_probe.ProbeError) as caught:
+            url_probe._open_raw_socket(target("https://public.example.net/"), url_probe.time.monotonic() + 2)
+        self.assertEqual(caught.exception.status, "unavailable")
+        self.assertIn("timed out", caught.exception.reason)
+
+    def test_redirect_tls_validation_failure_keeps_failed_status_and_specific_reason(self):
+        expired = verification_error(10, "certificate has expired")
+        with patch.object(url_probe, "validate_target", return_value=target("https://public.example.net/start")), \
+             patch.object(url_probe, "_request_once", side_effect=expired):
+            result = url_probe.trace_redirects("https://public.example.net/start")
+        self.assertEqual(result["status"], "failed")
+        self.assertIsNone(result["redirect_count"])
+        self.assertEqual(result["reason"], "The TLS certificate has expired.")
 
     def _trace(self, responses, *, max_hops=5, blocked=None):
         def validated(url, deadline):
