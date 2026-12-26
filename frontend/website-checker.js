@@ -372,6 +372,10 @@
         const rawAnalysisScore = overallRisk?.code === 'inconclusive' ? null : data.analysis_score;
         const validAnalysisScore = typeof rawAnalysisScore === 'number' && Number.isFinite(rawAnalysisScore)
             && rawAnalysisScore >= 0 && rawAnalysisScore <= 100;
+            byId('website-verdict-label').textContent = 'OVERALL RISK SCORE';
+byId('website-verdict-title').textContent = validAnalysisScore
+    ? rawAnalysisScore + '/100'
+    : 'Unavailable';
         const scoreBandFromValue = validAnalysisScore
             ? rawAnalysisScore < 20 ? 'safe' : rawAnalysisScore < 40 ? 'moderate'
                 : rawAnalysisScore < 60 ? 'elevated' : rawAnalysisScore < 80 ? 'high' : 'critical'
@@ -391,6 +395,8 @@
         const scoreClassification = scoreClassifications[scoreBand];
         const analysisLevel = scoreClassification;
         const scoreCard = byId('website-analysis-score-card');
+        scoreCard.hidden = true;
+        
         scoreCard.dataset.band = scoreBand;
         const scoreIndicator = byId('website-analysis-score-indicator');
         scoreIndicator.dataset.band = scoreBand;
