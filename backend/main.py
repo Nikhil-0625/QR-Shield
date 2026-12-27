@@ -688,7 +688,15 @@ def analyze_tampering(img):
         score += 20
         reasons.append(LOW_IMAGE_QUALITY_REASON)
 
-    return {"tampering_score": score, "tampering_reasons": reasons}
+    if reasons == [LOW_IMAGE_QUALITY_REASON]:
+        score = 0
+        reasons = []
+
+    return {
+        "tampering_score": score,
+        "tampering_status": "Review needed" if reasons else "No tampering detected",
+        "tampering_reasons": reasons,
+    }
 
 
 def extract_ml_features(url):
@@ -1253,6 +1261,10 @@ def _analyze_scan(contents, current_user, expected_vpa, private_scan=False, allo
             result["upi_analysis"] = upi_analysis
 
     result["tampering_score"] = tampering_result["tampering_score"]
+    result["tampering_status"] = tampering_result.get(
+        "tampering_status",
+        "Review needed" if tampering_result["tampering_reasons"] else "No tampering detected",
+    )
     result["tampering_reasons"] = tampering_result["tampering_reasons"]
 
     return _save_analysis(result, current_user, private_scan)

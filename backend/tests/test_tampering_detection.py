@@ -1,6 +1,7 @@
 import io
 import logging
 import unittest
+from unittest.mock import patch
 
 import cv2
 import main
@@ -120,7 +121,7 @@ class TamperingDetectionTests(unittest.TestCase):
                 self.CONTENT,
                 True,
                 False,
-                20,
+                0,
             ),
             (
                 "erased-finder-pattern",
@@ -142,6 +143,10 @@ class TamperingDetectionTests(unittest.TestCase):
                 self.assertEqual(decoded, should_decode)
                 self.assertEqual(conditions["internal_overlay"], internal_overlay)
                 self.assertEqual(result["tampering_score"], score)
+                self.assertEqual(
+                    result["tampering_status"],
+                    "Review needed" if score else "No tampering detected",
+                )
                 if internal_overlay:
                     self.assertIn(
                         "Possible internal overlay detected; manual review recommended",
@@ -163,6 +168,18 @@ class TamperingDetectionTests(unittest.TestCase):
             detector_logger.setLevel(previous_level)
 
         self.assertIn("outer=True", output.getvalue())
+
+    def test_low_image_quality_only_returns_no_tampering(self):
+        image = self.as_bgr(self.original)
+        with patch.object(main, "check_tampering_edges", return_value=False), \
+             patch.object(main, "check_internal_overlay", return_value=False), \
+             patch.object(main, "check_finder_pattern_consistency", return_value=False), \
+             patch.object(main, "check_image_sharpness", return_value=True):
+            result = main.analyze_tampering(image)
+
+        self.assertEqual(result["tampering_score"], 0)
+        self.assertEqual(result["tampering_status"], "No tampering detected")
+        self.assertEqual(result["tampering_reasons"], [])
 
     def test_normal_wikipedia_qr_has_no_false_finder_pattern_warning(self):
         image = self.as_bgr(self.make_qr(self.WIKIPEDIA_CONTENT))
@@ -215,6 +232,7 @@ class TamperingDetectionTests(unittest.TestCase):
 
         result = main.analyze_tampering(bgr)
         self.assertGreaterEqual(result["tampering_score"], 35)
+        self.assertEqual(result["tampering_status"], "Review needed")
         self.assertIn(
             "QR finder pattern proportions look inconsistent",
             result["tampering_reasons"],
