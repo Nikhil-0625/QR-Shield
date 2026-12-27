@@ -133,10 +133,32 @@ class RdapIntegrationTests(unittest.TestCase):
         with patch.object(self.main.registration_client,"lookup",return_value=self.registration()), \
              patch.object(self.main.reputation_client,"lookup",return_value=self.reputation("clear")):
             result=self.scan(probe=complete_probe,tls=verified_tls,
-                tampering={"tampering_score":35,"tampering_reasons":["Synthetic integrity warning."]})
+                tampering={"tampering_score":30,"tampering_reasons":["Possible internal overlay detected; manual review recommended"]})
         self.assertEqual(result["overall_risk"]["code"],"integrity_review")
         self.assertEqual(result["overall_risk"]["level"],"REVIEW REQUIRED")
         self.assertEqual(result["risk_score"],None)
+        self.assertIn("Possible internal overlay detected; manual review recommended",result["tampering_reasons"])
+
+    def test_qr_low_image_quality_finding_does_not_escalate_overall_risk(self):
+        def complete_probe(url,allow_network=True):
+            details={"status":"completed","original_url":url,"final_url":url,"redirect_count":0,
+                "observed_redirects":0,"chain":[url],"hops":[],"final_response_status":200,"reason":"Synthetic completed check."}
+            return [url],details
+        def verified_tls(url,allow_network=True,include_details=False):
+            details={"status":"verified","valid":True,"reason":"Synthetic verified certificate.","hostname":"www.wikipedia.org"}
+            return details if include_details else details["valid"]
+        with patch.object(self.main.registration_client,"lookup",return_value=self.registration()), \
+             patch.object(self.main.reputation_client,"lookup",return_value=self.reputation("clear")):
+            result=self.scan(probe=complete_probe,tls=verified_tls,
+                tampering={"tampering_score":20,"tampering_reasons":[
+                    "Image quality suggests a reprinted/low-quality QR"
+                ]})
+        self.assertEqual(result["overall_risk"]["code"],"low")
+        self.assertEqual(result["risk_score"],None)
+        self.assertEqual(result["tampering_score"],20)
+        self.assertEqual(result["tampering_reasons"],[
+            "Image quality suggests a reprinted/low-quality QR"
+        ])
 
     def test_missing_registration_does_not_invent_score_or_pass_network_checks(self):
         missing=rdap._result("unavailable","wikipedia.org","No reliable registration date.")

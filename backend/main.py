@@ -653,6 +653,9 @@ def check_finder_pattern_consistency(img):
         return False
 
 
+LOW_IMAGE_QUALITY_REASON = "Image quality suggests a reprinted/low-quality QR"
+
+
 def check_image_sharpness(img):
     try:
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -683,7 +686,7 @@ def analyze_tampering(img):
 
     if check_image_sharpness(img):
         score += 20
-        reasons.append("Image quality suggests a reprinted/low-quality QR")
+        reasons.append(LOW_IMAGE_QUALITY_REASON)
 
     return {"tampering_score": score, "tampering_reasons": reasons}
 
@@ -1201,9 +1204,13 @@ def _analyze_scan(contents, current_user, expected_vpa, private_scan=False, allo
         )
         url_verdict = website_verdict(offline_label, reputation)
         unavailable = _url_unavailable_checks(result, include_ml, reputation)
-        integrity_warning = (
-            tampering_result.get("tampering_score", 0) > 0
-            or bool(tampering_result.get("tampering_reasons"))
+        tampering_score = tampering_result.get("tampering_score", 0)
+        tampering_reasons = tampering_result.get("tampering_reasons") or []
+        image_quality_only = (
+            tampering_score == 20 and tampering_reasons == [LOW_IMAGE_QUALITY_REASON]
+        )
+        integrity_warning = not image_quality_only and (
+            tampering_score > 0 or bool(tampering_reasons)
         )
         overall_risk = deterministic_overall_risk(
             offline_label, reputation, unavailable, result.get("risk_breakdown"), integrity_warning
