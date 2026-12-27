@@ -5061,8 +5061,8 @@
         if (data.https_valid === false) return { text: "TLS verification failed", tone: "bad" };
 
         const state = String(data.https_check_status || data.https_check_details?.status || "").toLowerCase();
-        if (state === "blocked") return { text: "Check blocked by policy", tone: "warn" };
-        if (state === "not_applicable") return { text: "TLS check not applicable", tone: "warn" };
+        if (state === "blocked") return { text: "Not checked", tone: "warn" };
+        if (state === "not_applicable") return { text: "Not applicable", tone: "warn" };
         if (state === "failed") return { text: "TLS verification failed", tone: "bad" };
         if (["not_performed", "not_checked", "disabled"].includes(state)) return { text: "Not checked", tone: "warn" };
         return { text: "Unavailable", tone: "warn" };
@@ -5259,23 +5259,38 @@
         const rule = numeric(data.rule_score);
 
         const unavailable = [];
+        const notChecked = [];
+        const checkRows = Array.isArray(data.security_checks) ? data.security_checks : [];
+        const matchingStatus = pattern => {
+            const item = checkRows.find(value => value && typeof value.name === "string" && pattern.test(value.name));
+            return String(item?.status || "").toLowerCase();
+        };
+        const notRunStatuses = ["blocked", "not_checked", "not_performed", "disabled"];
 
         let isHttp = false;
 
         try { isHttp = new URL(data.final_url).protocol.toLowerCase() === "http:"; } catch (_) {}
 
-        if (!isHttp && data.https_valid !== true && data.https_valid !== false) unavailable.push("HTTPS validation");
+        const tlsStatus = String(data.https_check_status || matchingStatus(/https|tls certificate/i)).toLowerCase();
+        if (!isHttp && data.https_valid !== true && data.https_valid !== false) {
+            (notRunStatuses.includes(tlsStatus) ? notChecked : unavailable).push("HTTPS validation");
+        }
 
-        const redirectStatus = String(data.redirect_check_status || "").toLowerCase();
+        const redirectStatus = String(data.redirect_check_status || matchingStatus(/redirect/i)).toLowerCase();
 
-        if (data.final_url && !["completed", "not_applicable"].includes(redirectStatus)) unavailable.push("redirect analysis");
+        if (data.final_url && !["completed", "not_applicable"].includes(redirectStatus)) {
+            (notRunStatuses.includes(redirectStatus) ? notChecked : unavailable).push("redirect analysis");
+        }
 
         const registration = getDomainRegistration(data);
-        const registrationStatus = String(registration.status || data.domain_registration_status || "").toLowerCase();
+        const registrationStatus = String(registration.status || data.domain_registration_status
+            || matchingStatus(/domain registration|rdap/i)).toLowerCase();
 
         if (registrationStatus) {
 
-            if (!["available", "performed", "not_applicable"].includes(registrationStatus)) unavailable.push("domain registration / RDAP");
+            if (!["available", "performed", "not_applicable"].includes(registrationStatus)) {
+                (notRunStatuses.includes(registrationStatus) ? notChecked : unavailable).push("domain registration / RDAP");
+            }
 
         } else if (numeric(data.domain_age_days ?? registration.domain_age_days) === null) unavailable.push("domain information");
 
@@ -5283,20 +5298,48 @@
 
         const mlUnavailable = ml === null;
 
-        if (Object.prototype.hasOwnProperty.call(data, "live_reputation") &&
-
-            !["threat", "clear"].includes(getCurrentReputationStatus(data))) unavailable.push("live reputation");
+        const reputationStatus = getCurrentReputationStatus(data);
+        if (Object.prototype.hasOwnProperty.call(data, "live_reputation") && !["threat", "clear"].includes(reputationStatus)) {
+            (reputationStatus === "disabled" ? notChecked : unavailable).push("live reputation");
+        }
 
         if (Array.isArray(data.unavailable_checks)) unavailable.push(...data.unavailable_checks.filter(item =>
 
             typeof item === "string" && !/\bml\b|machine learning/i.test(item)
             && !(["available", "performed"].includes(registrationStatus) && /domain registration|rdap/i.test(item))));
 
+        const policyBlockedPatterns = [
+            [tlsStatus, /tls|https|certificate/i],
+            [redirectStatus, /redirect/i],
+            [registrationStatus, /domain registration|rdap/i],
+            [reputationStatus, /live reputation/i]
+        ];
+        policyBlockedPatterns.forEach(([status, pattern]) => {
+            if (!notRunStatuses.includes(status)) return;
+            for (let index = unavailable.length - 1; index >= 0; index--) {
+                if (pattern.test(unavailable[index])) unavailable.splice(index, 1);
+            }
+        });
+
         const conflict = ml !== null && rule !== null &&
 
             ((rule === 0 && ml >= 80) || (rule >= 60 && ml <= 20));
 
-        return { unavailable: [...new Set(unavailable)], mlUnavailable, conflict };
+        return { unavailable: [...new Set(unavailable)], notChecked: [...new Set(notChecked)], mlUnavailable, conflict };
+
+    }
+
+    function getCheckAvailabilitySummary(assessment) {
+
+        const parts = [];
+        if (Array.isArray(assessment?.notChecked) && assessment.notChecked.length) {
+            parts.push("Not checked: " + assessment.notChecked.join(", "));
+        }
+        if (Array.isArray(assessment?.unavailable) && assessment.unavailable.length) {
+            parts.push("Unavailable: " + assessment.unavailable.join(", "));
+        }
+        return parts.length ? parts.join(". ") + ". These checks have not passed."
+            : "Listed checks returned values; this does not verify destination safety.";
 
     }
 
@@ -5578,6 +5621,7 @@
         const context = getAssessmentContext(data);
 
         if (context.unavailable.length) reasons.push("Some checks are unavailable; they have not passed.");
+        if (context.notChecked.length) reasons.push("Some checks were not checked. Not checked does not mean passed.");
 
         if (context.conflict) reasons.push("Conflicting signals: the rules and experimental ML estimate disagree. Neither proves safety.");
 
@@ -5610,6 +5654,11 @@
         if (getAssessmentContext(data).conflict) return "The available checks gave mixed signals. Verify the address and sender before continuing.";
 
         if (reputationStatus === "clear") return "No known threat was reported. A new or unlisted threat may be missed.";
+
+        const assessment = getAssessmentContext(data);
+        if (assessment.notChecked.length && !assessment.unavailable.length) {
+            return "Some checks were not checked. Verify the address and sender independently before continuing.";
+        }
 
         return "We couldn't complete all security checks for this address.";
 
@@ -5648,6 +5697,24 @@
         if (Number.isSafeInteger(age) && age >= 0) fields.push("Domain age: " + age + " days at lookup");
         addText("Expires", registration.expiration_date);
         return fields.join(" | ");
+
+    }
+
+    function getSecurityCheckStatusGroups(data) {
+
+        const groups = { notChecked: [], unavailable: [], notApplicable: [] };
+        const checks = Array.isArray(data?.security_checks)
+            ? data.security_checks.filter(item => item && typeof item.name === "string") : [];
+        checks.forEach(item => {
+            const status = String(item.status || "").toLowerCase();
+            if (["blocked", "not_checked", "not_performed", "disabled"].includes(status)) groups.notChecked.push(item.name);
+            else if (status === "unavailable") groups.unavailable.push(item.name);
+            else if (status === "not_applicable") groups.notApplicable.push(item.name);
+        });
+        if (!checks.length && Array.isArray(data?.unavailable_checks)) {
+            groups.unavailable.push(...data.unavailable_checks.filter(item => typeof item === "string"));
+        }
+        return groups;
 
     }
 
@@ -5751,11 +5818,11 @@
                 threat: ["Threat detected", "threat"],
                 clear: ["No known threat reported", "neutral"],
                 unavailable: ["Unavailable", "unavailable"],
-                blocked: ["Blocked by policy", "unavailable"],
-                not_checked: ["Not checked", "unavailable"],
-                not_performed: ["Not checked", "unavailable"],
-                disabled: ["Not checked", "unavailable"],
-                not_applicable: ["Not applicable", "neutral"]
+                blocked: ["Not checked", "not_checked"],
+                not_checked: ["Not checked", "not_checked"],
+                not_performed: ["Not checked", "not_checked"],
+                disabled: ["Not checked", "not_checked"],
+                not_applicable: ["Not applicable", "not_applicable"]
             };
             data.security_checks.forEach(item => {
                 if (!item || typeof item.name !== "string" || /\bml\b|machine learning/i.test(item.name)) return;
@@ -5769,8 +5836,9 @@
                     ? [getDomainRegistrationSummary(data, registration), typeof item.detail === "string"
                         && !["unavailable", "not_checked", "blocked", "disabled"].includes(status) ? item.detail : ""].filter(Boolean).join(" | ")
                     : "";
-                const detail = registrationDetail || (["warning", "failed", "threat", "unavailable", "blocked", "not_checked", "disabled"].includes(status)
-                    && typeof item.detail === "string" ? item.detail : "");
+                const detail = status === "blocked" ? "Not checked because this destination is restricted by security policy."
+                    : registrationDetail || (["warning", "failed", "threat", "unavailable", "not_checked", "disabled"].includes(status)
+                        && typeof item.detail === "string" ? item.detail : "");
                 add(label, value, state, detail);
             });
         }
@@ -5780,9 +5848,11 @@
             const available = ["available", "performed"].includes(state);
             add("Domain information", available ? "Available"
                 : state === "not_applicable" ? "Not applicable"
-                : ["disabled", "not_checked", "not_performed"].includes(state) ? "Not checked" : "Unavailable",
-                available || state === "not_applicable" ? "neutral" : "unavailable",
-                available ? getDomainRegistrationSummary(data, registration) : registration.reason || "");
+                : ["blocked", "disabled", "not_checked", "not_performed"].includes(state) ? "Not checked" : "Unavailable",
+                available ? "neutral" : state === "not_applicable" ? "not_applicable"
+                    : ["blocked", "disabled", "not_checked", "not_performed"].includes(state) ? "not_checked" : "unavailable",
+                available ? getDomainRegistrationSummary(data, registration)
+                    : state === "blocked" ? "Not checked because this destination is restricted by security policy." : registration.reason || "");
         }
 
         const reputation = data.live_reputation;
@@ -5795,7 +5865,7 @@
 
                 threat: ["Threat detected", "threat"], clear: ["No known threat reported", "neutral"],
 
-                disabled: ["Not checked", "unavailable"], unavailable: ["Unavailable", "unavailable"]
+                disabled: ["Not checked", "not_checked"], unavailable: ["Unavailable", "unavailable"]
 
             };
 
@@ -5816,11 +5886,11 @@
 
         else if (scheme === "https:" && (data.https_valid === false || ["failed", "tls_failed"].includes(String(data.https_check_status || "").toLowerCase()))) add("HTTPS certificate", "Failed", "warning", data.https_check_details?.reason);
 
-        else if (scheme === "https:" && String(data.https_check_status || "").toLowerCase() === "blocked") add("HTTPS certificate", "Blocked by policy", "unavailable", data.https_check_details?.reason);
+        else if (scheme === "https:" && String(data.https_check_status || "").toLowerCase() === "blocked") add("HTTPS certificate", "Not checked", "not_checked", "Not checked because this destination is restricted by security policy.");
 
         else if (scheme === "https:" && String(data.https_check_status || "").toLowerCase() === "not_applicable") add("HTTPS certificate", "Not applicable", "neutral", data.https_check_details?.reason);
 
-        else if (scheme === "https:" && ["not_checked", "not_performed", "disabled"].includes(String(data.https_check_status || "").toLowerCase())) add("HTTPS certificate", "Not checked", "unavailable", data.https_check_details?.reason);
+        else if (scheme === "https:" && ["not_checked", "not_performed", "disabled"].includes(String(data.https_check_status || "").toLowerCase())) add("HTTPS certificate", "Not checked", "not_checked", data.https_check_details?.reason);
 
         else if (scheme === "https:") add("HTTPS certificate", "Unavailable", "unavailable", data.https_check_details?.reason || "The TLS certificate check did not return a result.");
 
@@ -5833,10 +5903,14 @@
             const hasRedirectCount = Number.isInteger(data.redirect_count) && data.redirect_count >= 0;
             const value = completed
                 ? hasRedirectCount ? `Checked — ${data.redirect_count} redirect${data.redirect_count === 1 ? "" : "s"}` : "Checked — redirect count unavailable"
-                : state === "blocked" ? "Blocked by policy"
+                : state === "blocked" ? "Not checked"
+                : state === "not_applicable" ? "Not applicable"
                 : state === "failed" ? "Failed"
                 : ["not_checked", "not_performed", "disabled"].includes(state) ? "Not checked" : "Unavailable";
-            add("Redirect analysis", value, completed ? "neutral" : state === "failed" ? "warning" : "unavailable", data.redirect_check_details?.reason);
+            add("Redirect analysis", value, completed ? "neutral" : state === "failed" ? "warning"
+                : state === "not_applicable" ? "not_applicable"
+                : ["blocked", "not_checked", "not_performed", "disabled"].includes(state) ? "not_checked" : "unavailable",
+                state === "blocked" ? "Not checked because this destination is restricted by security policy." : data.redirect_check_details?.reason);
 
         }
 
@@ -5850,12 +5924,8 @@
 
         }
 
-        const unavailable = Array.isArray(data.unavailable_checks)
-
-            ? data.unavailable_checks.filter(item => typeof item === "string" && !/\bml\b|machine learning/i.test(item)
-                && !(registrationAvailable && /domain registration|rdap/i.test(item)))
-
-            : [];
+        const unavailable = getSecurityCheckStatusGroups(data).unavailable.filter(item =>
+            !(registrationAvailable && /domain registration|rdap/i.test(item)));
 
         const missingLabels = [
 
@@ -6783,6 +6853,7 @@
 
             resultRows.appendChild(riskPanel);
 
+            const statusGroups = getSecurityCheckStatusGroups(data);
             resultRows.appendChild(createSection("Heuristic Risk Assessment", "gauge", [
                 ["Overall analysis score", hasScore ? score + " / 100 — " + (analysisLevel || "Risk level unavailable") : "Unavailable"],
                 ["Analysis score explanation", expiredThreat
@@ -6795,8 +6866,12 @@
                     : "The combined score requires its existing rule/ML inputs. An excluded or unavailable ML estimate is not replaced with zero."],
                 ["Rule-based points", typeof data.rule_score === "number" && Number.isFinite(data.rule_score) && data.rule_score >= 0 ? data.rule_score : "Unavailable",
                     "Points from the performed rules only. These are not the final verdict, an overall safety score, or a phishing probability."],
-                ["Missing evidence", Array.isArray(data.unavailable_checks) && data.unavailable_checks.length
-                    ? data.unavailable_checks.join(", ") + ". These checks have not passed." : "See the individual check statuses below."],
+                ["Not checked", statusGroups.notChecked.length
+                    ? statusGroups.notChecked.join(", ") + ". Not checked does not mean passed."
+                    : "None reported."],
+                ["Unavailable checks", statusGroups.unavailable.length
+                    ? statusGroups.unavailable.join(", ") + ". These checks have not passed."
+                    : "None reported."],
             ]));
 
             resultRows.appendChild(createRiskExplanation(data));
@@ -6807,9 +6882,9 @@
                 ["Analysis confidence", Number.isInteger(data.analysis_confidence) && data.analysis_confidence >= 0 && data.analysis_confidence <= 100
                     ? data.analysis_confidence + "%" : "Unavailable"],
                 ["Completed checks", Number.isInteger(confidenceBasis.completed_checks) ? confidenceBasis.completed_checks : "Unavailable"],
-                ["Unavailable checks", Number.isInteger(confidenceBasis.unavailable_checks) ? confidenceBasis.unavailable_checks : "Unavailable"],
+                ["Unavailable or not-checked checks", Number.isInteger(confidenceBasis.unavailable_checks) ? confidenceBasis.unavailable_checks : "Unavailable"],
                 ["Not applicable checks", Number.isInteger(confidenceBasis.excluded_not_applicable_checks) ? confidenceBasis.excluded_not_applicable_checks : "Unavailable"],
-                ["How this is calculated", "Completed checks divided by completed plus unavailable checks. Unavailable checks are never counted as passed."]
+                ["How this is calculated", "Completed checks divided by completed plus unavailable or not-checked checks. Neither unavailable nor not-checked checks are counted as passed."]
             ]));
 
 
@@ -6830,7 +6905,7 @@
 
                 ["Redirect Hops", data.redirect_check_status === "completed" && Number.isInteger(data.redirect_count)
                     ? data.redirect_count
-                    : data.redirect_check_status === "blocked" ? "Blocked — count unknown"
+                    : data.redirect_check_status === "blocked" ? "Not checked — count unknown"
                     : data.redirect_check_status === "failed" ? "Failed — count unknown"
                     : "Unavailable — count unknown"],
                 ["Redirect check details", data.redirect_check_details?.reason || "No redirect-check details were returned."]
@@ -6851,7 +6926,7 @@
 
                     disabled: { text: "Not checked", tone: "warn" },
 
-                    unavailable: { text: "Threat check unavailable", tone: "warn" }
+                    unavailable: { text: "Unavailable", tone: "warn" }
 
                 };
 
@@ -6888,8 +6963,9 @@
                 ["Registration date (UTC)", registration.registration_date || "Unavailable"],
                 ["Domain Age", Number.isSafeInteger(domainAge) && domainAge >= 0 ? domainAge + " days at lookup" : "Unavailable"],
                 ["Expiry date (UTC)", registration.expiration_date || "Unavailable"],
-                ["RDAP lookup status", ({available:"Registration data available", unavailable:"Unavailable", disabled:"Disabled — not checked", not_applicable:"Not applicable"})[registration.status] || "Not recorded / unavailable"],
-                ["RDAP details", typeof registration.reason === "string" ? registration.reason : "No reliable registration lookup was recorded."],
+                ["RDAP lookup status", ({available:"Registration data available", unavailable:"Unavailable", blocked:"Not checked", disabled:"Not checked", not_checked:"Not checked", not_performed:"Not checked", not_applicable:"Not applicable"})[registration.status] || "Not recorded / unavailable"],
+                ["RDAP details", registration.status === "blocked" ? "Not checked because this destination is restricted by security policy."
+                    : typeof registration.reason === "string" ? registration.reason : "No reliable registration lookup was recorded."],
                 ["Lookup time", registration.checked_at || "Not checked"],
                 ["Privacy and limitations", "RDAP sends only the registered domain to a trusted registration service, not the URL path or query. Domain age does not prove safety; a new domain is not automatically malicious."],
             ]));
@@ -6970,7 +7046,7 @@
 
                 ["Redirect verification", data.redirect_check_details?.reason || "No redirect-check details were returned."],
 
-                ["Check availability", assessment.unavailable.length ? "Unavailable: " + assessment.unavailable.join(", ") + ". These checks have not passed." : "Listed checks returned values; this does not verify destination safety."]
+                ["Check availability", getCheckAvailabilitySummary(assessment)]
 
             ]));
 
@@ -7334,6 +7410,10 @@
             simpleReason.className = "result-plain-reason";
 
             simpleReason.textContent = getSimpleUrlReason(data);
+            if (data.analysis_score_status === "available" && typeof data.analysis_score === "number"
+                && Number.isFinite(data.analysis_score) && data.analysis_score >= 0 && data.analysis_score <= 100) {
+                simpleReason.textContent += " The displayed analysis score reflects available evidence only from completed checks and does not guarantee safety.";
+            }
 
             const destination = document.createElement("p");
             destination.className = "summary-destination";
@@ -7445,19 +7525,26 @@
         resultsCard.querySelector(".result-summary-chips")?.remove();
         resultsCard.querySelector(".result-destination-card")?.remove();
         const renderedChecks = Array.from(resultRows.querySelectorAll(".simple-security-check"));
+        const notCheckedCount = renderedChecks.filter(row => row.dataset.state === "not_checked").length;
         const unavailableCount = renderedChecks.filter(row => row.dataset.state === "unavailable").length;
+        const notApplicableCount = renderedChecks.filter(row => row.dataset.state === "not_applicable").length;
+        const completedStates = new Set(["neutral", "passed", "checked", "warning", "failed", "threat"]);
+        const completedCount = renderedChecks.filter(row => completedStates.has(row.dataset.state)).length;
         const warningCount = renderedChecks.filter(row => ["warning", "threat", "failed"].includes(row.dataset.state)).length;
         const hasUnavailableChecks = unavailableCount > 0;
-        if (isUrlContent && hasUnavailableChecks) {
-            const unavailableNotice = " Some deterministic checks are unavailable; unavailable does not mean passed." +
-                (hasAvailableAnalysisScore
-                    ? " The displayed analysis score reflects available evidence only; unavailable checks have not passed, and the score does not establish that the destination is safe."
-                    : "");
+        const hasNotCheckedChecks = notCheckedCount > 0;
+        const hasIncompleteChecks = hasUnavailableChecks || hasNotCheckedChecks;
+        if (isUrlContent && hasIncompleteChecks) {
+            const unavailableNotice = (hasUnavailableChecks
+                    ? " Some deterministic checks are unavailable; unavailable does not mean passed." : "")
+                + (hasNotCheckedChecks ? " Some checks were not checked; not checked does not mean passed." : "")
+                + (hasAvailableAnalysisScore
+                    ? " The displayed analysis score reflects available evidence only from completed checks and does not establish that the destination is safe." : "");
             const classificationDisclaimer = " The calculated classification is not a guarantee of safety.";
             summaryText.textContent = summaryText.textContent.replace(
                 classificationDisclaimer, unavailableNotice + classificationDisclaimer);
         }
-        if (!hasUnavailableChecks) {
+        if (!hasIncompleteChecks) {
             const checksSubtitle = simpleSecuritySummary?.querySelector(".result-checks-subtitle");
             if (checksSubtitle && /couldn't complete all security checks|some checks are unavailable/i.test(checksSubtitle.textContent)) {
                 checksSubtitle.textContent = "Review the security checks below. A completed check does not guarantee safety.";
@@ -7475,20 +7562,28 @@
                 const noteTitle = document.createElement("strong");
                 noteTitle.textContent = "Important";
                 const noteText = document.createElement("span");
-                noteText.textContent = "Some checks were unavailable. Unavailable checks have not passed. Verify the address and sender before sharing sensitive information.";
+                const noteParts = [];
+                if (hasNotCheckedChecks) noteParts.push("Some checks were not checked. Not checked does not mean passed.");
+                if (hasUnavailableChecks) noteParts.push("Some checks were unavailable. Unavailable checks have not passed.");
+                noteParts.push("Verify the address and sender before sharing sensitive information.");
+                noteText.textContent = noteParts.join(" ");
                 note.append(noteTitle, noteText);
                 simpleSecuritySummary.appendChild(note);
             }
             const emptyFindingsMessage = resultsCard.querySelector(".risk-breakdown-empty");
             if (emptyFindingsMessage && Array.isArray(data.risk_breakdown)) {
-                emptyFindingsMessage.textContent += " Unavailable checks have not passed.";
+                emptyFindingsMessage.textContent += hasUnavailableChecks
+                    ? " Unavailable checks have not passed."
+                    : " Some checks were not checked; they have not passed.";
             }
         }
         const summaryChips = document.createElement("div");
         summaryChips.className = "result-summary-chips";
         [
-            renderedChecks.length - unavailableCount + " checks completed",
+            completedCount + " checks completed",
+            notCheckedCount + " not checked",
             unavailableCount + " unavailable",
+            notApplicableCount + " not applicable",
             warningCount + " warnings"
         ].forEach(text => {
             const chip = document.createElement("span");

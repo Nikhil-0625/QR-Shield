@@ -4,7 +4,7 @@ window.runWebsiteCheckerChecks = async function () {
     const check = (value, detail) => { if (!value) throw new Error(detail); count++; };
     const id = value => document.getElementById(value);
     const wait = async predicate => { for (let n = 0; n < 100; n++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error('Synthetic browser state did not settle'); };
-    const fixture = (changes = {}) => ({ status: 'success', submitted_url: 'https://www.wikipedia.org/', normalized_url: 'https://www.wikipedia.org/', domain: 'www.wikipedia.org', registered_domain: 'wikipedia.org', decoded_content: 'https://www.wikipedia.org/', final_url: 'https://www.wikipedia.org/', risk_score: null, analysis_score: 25, analysis_risk_level: 'Moderate', analysis_confidence: 50, analysis_confidence_basis: { completed_checks: 2, unavailable_checks: 2, excluded_not_applicable_checks: 0 }, risk_label: 'unverified', rule_score: 0, risk_breakdown: [], ml_status: 'excluded', ml_note: 'Experimental ML excluded: training and inference features are not fully compatible.', network_analysis: 'offline', security_checks: [{ name: 'URL structure', status: 'checked', detail: 'Inspected the address offline.' }, { name: 'TLS certificate', status: 'unavailable', detail: 'Not checked. No network requests were made.' }, { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }], unavailable_checks: ['TLS certificate', 'Domain age', 'Redirect journey'], explanation: 'No major rule-based indicators were found, but this website could not be verified.', recommended_action: 'Verify the sender before paying or logging in.', scan_id: 17, ...changes });
+    const fixture = (changes = {}) => ({ status: 'success', submitted_url: 'https://www.wikipedia.org/', normalized_url: 'https://www.wikipedia.org/', domain: 'www.wikipedia.org', registered_domain: 'wikipedia.org', decoded_content: 'https://www.wikipedia.org/', final_url: 'https://www.wikipedia.org/', risk_score: null, analysis_score: 25, analysis_score_status: 'available', analysis_risk_level: 'Moderate', analysis_confidence: 50, analysis_confidence_basis: { completed_checks: 2, unavailable_checks: 2, excluded_not_applicable_checks: 0 }, risk_label: 'unverified', rule_score: 0, risk_breakdown: [], ml_status: 'excluded', ml_note: 'Experimental ML excluded: training and inference features are not fully compatible.', network_analysis: 'offline', security_checks: [{ name: 'URL structure', status: 'checked', detail: 'Inspected the address offline.' }, { name: 'TLS certificate', status: 'unavailable', detail: 'TLS check did not return a result.' }, { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }], unavailable_checks: ['TLS certificate', 'Domain age', 'Redirect journey'], explanation: 'No major rule-based indicators were found, but this website could not be verified.', recommended_action: 'Verify the sender before paying or logging in.', scan_id: 17, ...changes });
     const overallRisk = (code, level, label, tone, explanation, action) => ({ code, level, label, tone, explanation, action });
     window.__websiteFixture = fixture;
     const jsonResponse = data => ({ ok: true, status: 200, json: async () => data });
@@ -58,13 +58,100 @@ window.runWebsiteCheckerChecks = async function () {
         }
         check(!id('website-explanation') && !document.querySelector('.website-analysis-score-note'),
             'Result card omits the redundant explanation paragraphs');
-        check(id('website-simple-checks').textContent.includes('Address format') && id('website-simple-checks').textContent.includes('Not available'), 'Simple view summarizes real available and unavailable checks');
+        check(id('website-simple-checks').textContent.includes('Address format') && id('website-simple-checks').textContent.includes('Unavailable'), 'Simple view summarizes real available and unavailable checks');
         check(!id('website-simple-uncertainty').hidden
             && id('website-simple-uncertainty').textContent === 'Some checks were not available. Unavailable checks have not passed.',
             'A result with one or more unavailable checks keeps the cautionary notice');
         check(id('website-simple-checks').textContent.includes('Checked') && !id('website-simple-checks').textContent.includes('Checked offline'),
             'Successfully completed offline rule checks use the concise Checked label');
-        check(id('website-results').querySelectorAll('.result-summary-chip').length === 3, 'Completed, unavailable and warning counts remain visible');
+        check(id('website-results').querySelectorAll('.result-summary-chip').length === 5, 'Completed, not-checked, unavailable, not-applicable and warning counts remain visible');
+        const summaryText = () => id('website-results').querySelector('.result-summary-chips').textContent;
+        await show(fixture({
+            analysis_score: 0, analysis_score_status: 'available', analysis_risk_level: 'Low',
+            overall_risk: overallRisk('low', 'LOW', 'NO KNOWN THREATS', 'safe', 'No known threat.', 'Verify the sender.'),
+            live_reputation: observation('clear'), unavailable_checks: [],
+            security_checks: [
+                { name: 'URL structure', status: 'checked', detail: 'Completed.' },
+                { name: 'HTTPS certificate', status: 'verified', detail: 'Verified.' },
+                { name: 'Redirect analysis', status: 'completed', detail: 'Completed.' },
+                { name: 'Domain registration / RDAP', status: 'not_applicable', detail: 'Not applicable.' },
+                { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }
+            ]
+        }));
+        check(summaryText().includes('4 checks completed') && summaryText().includes('0 not checked')
+            && summaryText().includes('0 unavailable') && summaryText().includes('1 not applicable'),
+            'Completed, not-checked, unavailable and not-applicable counts match rendered Website Checker rows');
+        check(id('website-analysis-score').textContent === '0' && id('website-analysis-risk-level').textContent === 'Likely safe',
+            'A completed analysis preserves a valid zero score');
+
+        const inconclusive = overallRisk('inconclusive', 'INCONCLUSIVE', 'EVIDENCE UNAVAILABLE', 'neutral',
+            'Important checks did not complete.', 'Verify independently before proceeding.');
+        const blockedChecks = [
+            { name: 'URL structure', status: 'checked', detail: 'Completed.' },
+            { name: 'HTTPS certificate', status: 'blocked', detail: 'Network access is restricted.' },
+            { name: 'Redirect analysis', status: 'blocked', detail: 'Network access is restricted.' },
+            { name: 'Domain registration / RDAP', status: 'not_applicable', detail: 'Not applicable.' },
+            { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }
+        ];
+        await show(fixture({ analysis_score: 0, analysis_score_status: 'available', analysis_risk_level: 'Low',
+            overall_risk: inconclusive, live_reputation: observation('clear'), security_checks: blockedChecks,
+            unavailable_checks: ['TLS certificate verification', 'Redirect destination'] }));
+        check(summaryText().includes('2 not checked') && summaryText().includes('0 unavailable'),
+            'Two policy-blocked Website Checker rows count as not checked, not unavailable');
+        check(id('website-simple-checks').textContent.includes('Not checked because this destination is restricted by security policy.'),
+            'Policy-blocked Website Checker rows explain the restriction');
+        check(id('website-verdict-title').textContent === 'INCONCLUSIVE'
+            && id('website-action').textContent === expectedActions.neutral
+            && id('website-analysis-score').textContent === '0',
+            'Policy-blocked checks preserve inconclusive verdict and action while retaining available zero score');
+
+        await show(fixture({ overall_risk: inconclusive, live_reputation: observation('clear'),
+            security_checks: [blockedChecks[0], blockedChecks[1],
+                { name: 'Redirect analysis', status: 'unavailable', detail: 'The redirect service timed out.' },
+                blockedChecks[3], blockedChecks[4]],
+            unavailable_checks: ['TLS certificate verification', 'Redirect destination'] }));
+        check(summaryText().includes('1 not checked') && summaryText().includes('1 unavailable'),
+            'One policy-blocked and one technical Website Checker failure remain separate');
+
+        await show(fixture({ overall_risk: inconclusive, live_reputation: observation('clear'),
+            security_checks: [blockedChecks[0],
+                { name: 'HTTPS certificate', status: 'unavailable', detail: 'TLS timed out.' },
+                { name: 'Redirect analysis', status: 'unavailable', detail: 'Redirect timed out.' },
+                blockedChecks[3], blockedChecks[4]],
+            unavailable_checks: ['TLS certificate verification', 'Redirect destination'] }));
+        check(summaryText().includes('0 not checked') && summaryText().includes('2 unavailable'),
+            'Two genuine Website Checker technical failures count as unavailable');
+
+        await show(fixture({ overall_risk: inconclusive, live_reputation: observation('clear'),
+            domain_registration: { status: 'not_performed', reason: 'Policy skipped the lookup.' },
+            security_checks: [
+                { name: 'URL structure', status: 'checked', detail: 'Completed.' },
+                { name: 'HTTPS certificate', status: 'not_performed', detail: 'Policy skipped the check.' },
+                { name: 'Redirect analysis', status: 'not_applicable', detail: 'Not applicable.' },
+                { name: 'Domain registration / RDAP', status: 'not_performed', detail: 'Policy skipped the lookup.' },
+                { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat was reported.' }
+            ], unavailable_checks: ['TLS certificate verification', 'Domain registration / RDAP'] }));
+        check(summaryText().includes('2 not checked') && summaryText().includes('1 not applicable')
+            && summaryText().includes('0 unavailable') && id('website-simple-checks').textContent.includes('Not checked'),
+            'Not-performed and not-applicable Website Checker statuses remain separate from unavailable checks');
+        check(id('website-technical-data').textContent.includes('RDAP lookup status')
+            && id('website-technical-data').textContent.includes('Not checked'),
+            'Technical RDAP details preserve the not-checked state');
+
+        await show(fixture({ analysis_score: 37, analysis_score_status: 'available', analysis_risk_level: 'Moderate',
+            overall_risk: inconclusive, live_reputation: observation('clear'), security_checks: blockedChecks }));
+        check(id('website-analysis-score').textContent === '37' && id('website-analysis-risk-level').textContent === 'Moderate risk'
+            && id('website-verdict-title').textContent === 'INCONCLUSIVE' && id('website-action').textContent === expectedActions.neutral,
+            'Inconclusive Website Checker result retains an available nonzero score without changing verdict or action');
+        check(id('website-simple-message').textContent.includes('completed checks only and does not guarantee safety'),
+            'Website Checker explains the limited scope of its available score');
+
+        await show(fixture({ analysis_score: null, analysis_score_status: 'unavailable', analysis_risk_level: 'Unavailable',
+            overall_risk: inconclusive, live_reputation: observation('clear'), security_checks: blockedChecks }));
+        check(id('website-analysis-score').textContent === 'Unavailable'
+            && id('website-analysis-risk-level').textContent === 'Risk classification unavailable'
+            && id('website-verdict-title').textContent === 'INCONCLUSIVE',
+            'Genuinely unavailable Website Checker score stays unavailable under an inconclusive verdict');
         await show(fixture({
             risk_label: 'safe',
             website_verdict: { code: 'no_known_threats' },
@@ -83,7 +170,7 @@ window.runWebsiteCheckerChecks = async function () {
             unavailable_checks: ['Experimental ML']
         }));
         const zeroUnavailableSummary = id('website-results').querySelector('.result-summary-chips').textContent;
-        check(zeroUnavailableSummary.includes('0 not available')
+        check(zeroUnavailableSummary.includes('0 unavailable') && zeroUnavailableSummary.includes('0 not checked')
             && id('website-simple-uncertainty').hidden
             && !id('website-simple-security').textContent.includes('Some checks were not available.'),
             'Zero displayed unavailable checks hides all simple-view unavailable-check warnings');

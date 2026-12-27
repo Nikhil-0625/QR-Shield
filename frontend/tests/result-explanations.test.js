@@ -166,8 +166,9 @@ const zeroRedirectRow = findSection(document.getElementById('result-rows'), 'URL
 check(zeroRedirectRow?.value === 0 && result.body.includes('0 redirects'),
     'A completed redirect check preserves the legitimate numeric zero count');
 const summaryChipText = findClass(document.getElementById('results-card'), 'result-summary-chips')?.textContent || '';
-check(summaryChipText.includes('0 unavailable') && !summaryChipText.includes('0 not available'),
-    'No unavailable checks are phrased as "0 not available"');
+check(summaryChipText.includes('0 unavailable') && summaryChipText.includes('0 not checked')
+    && !summaryChipText.includes('0 not available'),
+    'No unavailable checks are phrased as "0 not available" and not-checked is counted separately');
 const unavailableWarningCopy = /some checks were unavailable|unavailable checks have not passed|some deterministic checks are unavailable|displayed analysis score reflects available evidence only/i;
 check(!unavailableWarningCopy.test(result.simple) && !unavailableWarningCopy.test(result.body),
     'Zero unavailable checks do not show an unavailable-check warning in scanner result sections');
@@ -195,6 +196,80 @@ check(result.simple.includes('Not checked') && !result.simple.includes('TLS veri
     'Not-checked TLS and redirect checks are not shown as failures');
 check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null, https_check_status: 'failed' }).text === 'TLS verification failed',
     'A failed TLS check remains distinct from unavailable and not checked states');
+check(context.getTransportStatus({ final_url: 'https://example.com/', https_valid: null, https_check_status: 'not_applicable' }).text === 'Not applicable',
+    'A TLS check that does not apply uses the consistent Not applicable label');
+
+const scanCountText = () => findClass(document.getElementById('results-card'), 'result-summary-chips')?.textContent || '';
+const scanInconclusive = { code: 'inconclusive', level: 'INCONCLUSIVE', label: 'EVIDENCE UNAVAILABLE', tone: 'neutral',
+    action: 'Verify independently before proceeding.' };
+const scanBlockedRows = [
+    { name: 'HTTPS certificate', status: 'blocked', detail: 'Policy gate denied the check.' },
+    { name: 'Redirect analysis', status: 'blocked', detail: 'Policy gate denied the check.' },
+    { name: 'Domain registration / RDAP', status: 'not_applicable', detail: 'Not applicable.' },
+    { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat reported.' }
+];
+result = render({ ...completedDeterministic, https_valid: null, https_check_status: 'not_performed',
+    redirect_check_status: 'not_applicable', domain_registration_status: 'not_applicable',
+    domain_registration: { status: 'not_applicable' }, live_reputation: { status: 'clear' },
+    security_checks: [
+        { name: 'HTTPS certificate', status: 'not_performed', detail: 'Policy did not perform this check.' },
+        { name: 'Redirect analysis', status: 'not_applicable', detail: 'Not applicable.' },
+        { name: 'Domain registration / RDAP', status: 'not_applicable', detail: 'Not applicable.' },
+        { name: 'Google Safe Browsing', status: 'clear', detail: 'No known threat reported.' }
+    ], unavailable_checks: ['TLS certificate verification'] });
+check(scanCountText().includes('1 not checked') && scanCountText().includes('2 not applicable')
+    && scanCountText().includes('0 unavailable'),
+    'Not-performed and not-applicable Scanner checks are categorized separately from unavailable checks');
+result = render({ ...completedDeterministic, analysis_score: 0, analysis_score_status: 'available', analysis_risk_level: 'Low',
+    risk_score: null, risk_score_status: 'unavailable', risk_label: 'unverified', ml_status: 'excluded',
+    overall_risk: scanInconclusive, https_valid: null, https_check_status: 'blocked', redirect_check_status: 'blocked',
+    live_reputation: { status: 'clear', reason: 'No match.' }, security_checks: scanBlockedRows,
+    unavailable_checks: ['TLS certificate verification', 'Redirect destination'] });
+check(scanCountText().includes('2 not checked') && scanCountText().includes('0 unavailable'),
+    'Two policy-blocked Scanner checks count as not checked and not as technical unavailable');
+check(result.simple.includes('Not checked because this destination is restricted by security policy.'),
+    'Policy-blocked Scanner checks show the security-policy explanation');
+check(findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-value')?.textContent === '0'
+    && findClass(document.getElementById('result-rows'), 'risk-badge')?.textContent === 'Low Risk'
+    && result.banner.includes("Can't tell") && result.banner.includes('Unable to complete verification'),
+    'A valid zero score is preserved while policy-blocked evidence keeps the overall verdict inconclusive');
+
+result = render({ ...completedDeterministic, overall_risk: scanInconclusive, https_valid: null,
+    https_check_status: 'blocked', redirect_check_status: 'unavailable',
+    live_reputation: { status: 'clear', reason: 'No match.' }, security_checks: [
+        ...scanBlockedRows.slice(0, 1), { name: 'Redirect analysis', status: 'unavailable', detail: 'Redirect client timed out.' },
+        ...scanBlockedRows.slice(2)
+    ], unavailable_checks: ['TLS certificate verification', 'Redirect destination'] });
+check(scanCountText().includes('1 not checked') && scanCountText().includes('1 unavailable'),
+    'One policy block and one technical Scanner failure are counted separately');
+
+result = render({ ...completedDeterministic, overall_risk: scanInconclusive, https_valid: null,
+    https_check_status: 'unavailable', redirect_check_status: 'unavailable',
+    live_reputation: { status: 'clear', reason: 'No match.' }, security_checks: [
+        { name: 'HTTPS certificate', status: 'unavailable', detail: 'TLS timed out.' },
+        { name: 'Redirect analysis', status: 'unavailable', detail: 'Redirect timed out.' },
+        ...scanBlockedRows.slice(2)
+    ], unavailable_checks: ['TLS certificate verification', 'Redirect destination'] });
+check(scanCountText().includes('0 not checked') && scanCountText().includes('2 unavailable'),
+    'Two genuine Scanner technical failures remain counted as unavailable');
+
+result = render({ ...completedDeterministic, analysis_score: 37, analysis_score_status: 'available',
+    analysis_risk_level: 'Moderate', risk_score: null, risk_score_status: 'unavailable', overall_risk: scanInconclusive,
+    https_valid: null, https_check_status: 'blocked', redirect_check_status: 'blocked',
+    live_reputation: { status: 'clear', reason: 'No match.' }, security_checks: scanBlockedRows });
+check(findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-value')?.textContent === '37'
+    && findClass(document.getElementById('result-rows'), 'risk-badge')?.textContent === 'Moderate Risk'
+    && result.banner.includes("Can't tell") && result.banner.includes('Unable to complete verification'),
+    'An inconclusive Scanner result keeps an available nonzero score without changing the overall verdict');
+
+result = render({ ...completedDeterministic, analysis_score: null, analysis_score_status: 'unavailable',
+    analysis_risk_level: 'Unavailable', risk_score: null, risk_score_status: 'unavailable', overall_risk: scanInconclusive,
+    https_valid: null, https_check_status: 'blocked', redirect_check_status: 'blocked',
+    live_reputation: { status: 'clear', reason: 'No match.' }, security_checks: scanBlockedRows });
+check(findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-value')?.textContent === 'Unavailable'
+    && findClass(document.getElementById('verdict-banner'), 'qrs-risk-score-classification')?.textContent.includes('classification unavailable')
+    && result.banner.includes("Can't tell"),
+    'A genuinely unavailable Scanner score remains unavailable under an inconclusive verdict');
 
 const rdapAvailable = {
     status: 'available', registered_domain: 'wikipedia.org', registrar: 'Example Registrar',
@@ -512,7 +587,7 @@ result = render({ risk_label:'unverified', risk_score:null, ml_phishing_probabil
 check(result.banner.includes('Unable to Verify'));
 check(result.simple.includes("We couldn't complete all security checks for this address."));
 check(!result.simple.includes('Provider timeout.'));
-check(context.getAssessmentContext({ ...base, live_reputation:{ status:'disabled' } }).unavailable.includes('live reputation'));
+check(context.getAssessmentContext({ ...base, live_reputation:{ status:'disabled' } }).notChecked.includes('live reputation'));
 result = render({ risk_label:'unverified', risk_score:null, ml_phishing_probability:null,
     live_reputation:reputation('clear', -1), offline_verdict:{ code:'unable_to_verify' } });
 check(result.banner.includes('Unable to Verify'));
@@ -618,7 +693,7 @@ check(result.body.includes('Combined score unavailable: ML excluded.'));
 check(result.body.includes('Rule-based points'));
 check(result.body.includes('not a replacement overall') || result.body.includes('not the final verdict'));
 check(result.body.includes('Domain Information'));
-check(result.body.includes('Disabled — not checked'));
+check(result.body.includes('RDAP lookup status Not checked'));
 check(!result.body.includes('Registration data available'));
 result = render({risk_score:24.75, risk_score_status:'available', ml_phishing_probability:20,
     domain_age_days:42, registered_domain:'example.test',

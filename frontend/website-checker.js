@@ -226,11 +226,11 @@
             checked: ['Checked', 'checked'], performed: ['Completed', 'checked'],
             completed: ['Completed', 'checked'], verified: ['Passed', 'passed'], passed: ['Passed', 'passed'],
             clear: ['No known threat reported', 'checked'], not_applicable: ['Not applicable', 'neutral'],
-            blocked: ['Blocked by policy', 'unavailable'], warning: ['Warning found', 'warning'],
+            blocked: ['Not checked', 'not_checked'], warning: ['Warning found', 'warning'],
             failed: ['Failed', 'failed'], threat: ['Threat detected', 'threat'],
-            unavailable: ['Not available', 'unavailable'], not_checked: ['Not available', 'unavailable'],
-            disabled: ['Not checked', 'unavailable']
-        })[String(status || '').toLowerCase()] || ['Not available', 'unavailable'];
+            unavailable: ['Unavailable', 'unavailable'], not_checked: ['Not checked', 'not_checked'],
+            disabled: ['Not checked', 'not_checked'], not_performed: ['Not checked', 'not_checked']
+        })[String(status || '').toLowerCase()] || ['Unavailable', 'unavailable'];
         data.security_checks.forEach(item => {
             if (/\bml\b|machine learning/i.test(item.name)) return;
             const checkStatus = String(item.status).toLowerCase();
@@ -243,30 +243,35 @@
             const displayedValue = isRegistrationCheck && registrationAvailable
                 ? value
                 : item.name === 'Domain registration / RDAP' && checkStatus === 'unavailable'
-                ? 'RDAP check unavailable'
-                : item.name === 'Google Safe Browsing' && ['unavailable', 'blocked'].includes(checkStatus)
-                    ? 'Threat check unavailable' : value;
-            const detail = isRegistrationCheck && registrationAvailable
+                ? 'Unavailable'
+                : item.name === 'Google Safe Browsing' && checkStatus === 'unavailable'
+                    ? 'Unavailable' : value;
+            const detail = checkStatus === 'blocked'
+                ? 'Not checked because this destination is restricted by security policy.'
+                : isRegistrationCheck && registrationAvailable
                 ? domainRegistrationSummary(data, registration)
-                : ['unavailable', 'not_checked', 'blocked', 'failed'].includes(checkStatus) ? item.detail : '';
+                : ['unavailable', 'not_checked', 'not_performed', 'blocked', 'failed'].includes(checkStatus) ? item.detail : '';
             addOnce(checkLabel(item.name), displayedValue, tone,
                 detail);
         });
         if (registration.status) {
             addOnce('Domain information', registrationAvailable ? 'Registration data available'
                 : String(registration.status).toLowerCase() === 'not_applicable' ? 'Not applicable'
-                : String(registration.status).toLowerCase() === 'disabled' ? 'Not checked' : 'Not available',
-                registrationAvailable ? 'checked' : String(registration.status).toLowerCase() === 'not_applicable' ? 'neutral' : 'unavailable',
-                registrationAvailable ? domainRegistrationSummary(data, registration) : registration.reason || '');
+                : ['blocked', 'disabled', 'not_checked', 'not_performed'].includes(String(registration.status).toLowerCase()) ? 'Not checked' : 'Unavailable',
+                registrationAvailable ? 'checked' : String(registration.status).toLowerCase() === 'not_applicable' ? 'neutral'
+                    : ['blocked', 'disabled', 'not_checked', 'not_performed'].includes(String(registration.status).toLowerCase()) ? 'not_checked' : 'unavailable',
+                registrationAvailable ? domainRegistrationSummary(data, registration)
+                    : String(registration.status).toLowerCase() === 'blocked'
+                        ? 'Not checked because this destination is restricted by security policy.' : registration.reason || '');
         }
         const reputationStatus = state;
         const reputationCopy = {
             threat: ['Threat reported', 'threat'], clear: ['No known threat reported', 'checked'],
-            disabled: ['Not checked', 'unavailable'], unavailable: ['Threat check unavailable', 'unavailable']
+            disabled: ['Not checked', 'not_checked'], unavailable: ['Unavailable', 'unavailable']
         }[reputationStatus];
         if (reputationCopy) addOnce('Known threat check', reputationCopy[0], reputationCopy[1],
             state === 'unavailable' ? 'Threat check unavailable. No safe result was reported.' : reputation.provider || '');
-        else if (data.unavailable_checks.some(item => /live reputation/i.test(item))) addOnce('Known threat check', 'Not available', 'unavailable');
+        else if (data.unavailable_checks.some(item => /live reputation/i.test(item))) addOnce('Known threat check', 'Unavailable', 'unavailable');
         const findings = Array.isArray(data.risk_breakdown) ? data.risk_breakdown
             .filter(item => item && typeof item.name === 'string').map(item => item.name) : [];
         addOnce(controlledDemo ? 'Simulation indicators' : 'Address warning signs',
@@ -274,7 +279,11 @@
             controlledDemo || findings.length ? 'warning' : 'checked', findings.join(', '));
         byId('website-simple-message').textContent = controlledDemo
             ? 'This is a controlled phishing simulation. The indicators below are illustrative and are not findings from live URL analysis.'
-            : 'The statuses below show which checks were available. A completed check does not guarantee safety.';
+            : 'The statuses below distinguish completed, not-checked, unavailable and not-applicable checks.' +
+                (typeof data.analysis_score === 'number' && Number.isFinite(data.analysis_score)
+                    && data.analysis_score_status === 'available'
+                    ? ' The analysis score reflects evidence from completed checks only and does not guarantee safety.'
+                    : ' A completed check does not guarantee safety.');
         return findings;
     }
     function simpleExplanation(code, findings, reputationStatus) {
@@ -368,11 +377,9 @@
         byId('website-normalized-url').textContent = data.normalized_url;
         byId('website-ml-note').textContent = data.ml_note || 'ML output is unavailable and is not used in this verdict.';
 
-        // An inconclusive overall result must not be shown as a numeric 0 risk.
-        // Keep the performed-check points in Technical View; the summary score
-        // is unavailable until the required evidence can support a classification.
-        const rawAnalysisScore = overallRisk?.code === 'inconclusive' ? null : data.analysis_score;
-        const validAnalysisScore = typeof rawAnalysisScore === 'number' && Number.isFinite(rawAnalysisScore)
+        const rawAnalysisScore = data.analysis_score;
+        const validAnalysisScore = data.analysis_score_status === 'available'
+            && typeof rawAnalysisScore === 'number' && Number.isFinite(rawAnalysisScore)
             && rawAnalysisScore >= 0 && rawAnalysisScore <= 100;
         const scoreBandFromValue = validAnalysisScore
             ? rawAnalysisScore < 20 ? 'safe' : rawAnalysisScore < 40 ? 'moderate'
@@ -410,9 +417,9 @@
             ? 'Risk Score: ' + rawAnalysisScore + ' out of 100. ' + scoreClassification + '.'
             : 'Risk Score unavailable. Risk classification unavailable.');
 
-        byId('website-analysis-mode').textContent = controlledDemo ? 'Controlled demo · no network checks' : state === 'disabled' ? 'Offline checks only' : state === 'unavailable' ? 'Live threat check unavailable' : 'Live threat check completed';
+        byId('website-analysis-mode').textContent = controlledDemo ? 'Controlled demo · no network checks' : state === 'disabled' ? 'Offline checks only' : state === 'unavailable' ? 'Live threat check: Unavailable' : 'Live threat check completed';
         const providerStatus = byId('website-reputation-status');
-        providerStatus.textContent = { threat: 'Threat reported', clear: 'No known threat reported', disabled: 'Not checked', unavailable: 'Threat check unavailable' }[state];
+        providerStatus.textContent = { threat: 'Threat reported', clear: 'No known threat reported', disabled: 'Not checked', unavailable: 'Unavailable' }[state];
         providerStatus.dataset.status = state;
         byId('website-reputation-detail').textContent = {
             threat: 'A known threat-list match was reported. This may indicate risk.',
@@ -460,15 +467,16 @@
             const isRegistrationCheck = item.name === 'Domain registration / RDAP';
             const status = isRegistrationCheck && registrationAvailable
                 && ['unavailable', 'not_checked', 'blocked', 'disabled'].includes(rawStatus) ? 'available' : rawStatus;
-            const state = ['available', 'checked', 'performed', 'passed', 'completed', 'verified', 'clear'].includes(status) ? 'checked' : status === 'not_applicable' ? 'neutral' : status === 'warning' ? 'warning' : status === 'failed' ? 'failed' : status === 'threat' ? 'threat' : 'unavailable';
+            const state = ['available', 'checked', 'performed', 'passed', 'completed', 'verified', 'clear'].includes(status) ? 'checked'
+                : status === 'not_applicable' ? 'neutral'
+                : ['blocked', 'not_checked', 'disabled', 'not_performed'].includes(status) ? 'not_checked'
+                : status === 'warning' ? 'warning' : status === 'failed' ? 'failed' : status === 'threat' ? 'threat' : 'unavailable';
             const icon = node('span', null, 'result-check-icon');
             icon.dataset.status = state === 'checked' ? 'passed' : state;
             icon.setAttribute('aria-hidden', 'true');
-            const label = status === 'blocked' ? 'Blocked by policy'
-                : status === 'unavailable' && item.name === 'Domain registration / RDAP' ? 'RDAP check unavailable'
-                : status === 'unavailable' || status === 'not_checked' ? 'Not available'
-                : status === 'disabled' ? 'Not checked'
-                : status === 'failed' ? 'Check failed'
+            const label = ['blocked', 'not_checked', 'disabled', 'not_performed'].includes(status) ? 'Not checked'
+                : status === 'unavailable' ? 'Unavailable'
+                : status === 'failed' ? 'Failed'
                 : status === 'threat' ? 'Threat detected'
                 : status === 'clear' ? 'No known threat reported'
                 : status === 'available' ? (item.name === 'Domain registration / RDAP' ? 'Registration data available' : 'Data available')
@@ -477,13 +485,14 @@
                 : status === 'passed' || status === 'verified' ? 'Passed'
                 : status === 'warning' ? 'Warning found'
                 : state === 'checked' ? (item.name === 'Domain registration / RDAP' ? 'RDAP completed' : 'Check completed')
-                : state === 'warning' ? 'Warning found' : 'Not available';
+                : state === 'warning' ? 'Warning found' : 'Unavailable';
             const badge = node('span', label, 'website-check-status result-status-chip');
             badge.dataset.status = state;
             heading.append(icon, node('strong', item.name), badge);
             row.append(heading);
-            const checkDetail = isRegistrationCheck && registrationAvailable
-                ? domainRegistrationSummary(data, registration) : item.detail;
+            const checkDetail = status === 'blocked'
+                ? 'Not checked because this destination is restricted by security policy.'
+                : isRegistrationCheck && registrationAvailable ? domainRegistrationSummary(data, registration) : item.detail;
             if (typeof checkDetail === 'string' && checkDetail) row.append(node('p', checkDetail));
             checks.append(row);
         });
@@ -512,8 +521,8 @@
         addDetail(technical, 'Analysis confidence', Number.isInteger(data.analysis_confidence)
             && data.analysis_confidence >= 0 && data.analysis_confidence <= 100 ? data.analysis_confidence + '%' : 'Unavailable');
         addDetail(technical, 'Completed checks', Number.isInteger(confidenceBasis.completed_checks) ? confidenceBasis.completed_checks : 'Unavailable');
-        addDetail(technical, 'Unavailable checks', Number.isInteger(confidenceBasis.unavailable_checks) ? confidenceBasis.unavailable_checks : 'Unavailable');
-        addDetail(technical, 'Confidence calculation', 'Completed checks divided by completed plus unavailable checks. Unavailable checks are never counted as passed.');
+        addDetail(technical, 'Unavailable or not-checked checks', Number.isInteger(confidenceBasis.unavailable_checks) ? confidenceBasis.unavailable_checks : 'Unavailable');
+        addDetail(technical, 'Confidence calculation', 'Completed checks divided by completed plus unavailable or not-checked checks. Neither unavailable nor not-checked checks are counted as passed.');
         const validScore = typeof data.risk_score === 'number' && Number.isFinite(data.risk_score) && data.risk_score >= 0 && data.risk_score <= 100;
         addDetail(technical, 'Combined risk score', validScore ? data.risk_score + ' / 100' : 'Not calculated — unavailable.');
         addDetail(technical, 'Scoring status', validScore ? 'Available — heuristic, not a probability' : 'Unavailable');
@@ -526,26 +535,42 @@
             : typeof domainAge === 'string' && /^\d+$/.test(domainAge) && Number.isSafeInteger(Number(domainAge));
         addDetail(technical, 'Domain age', validDomainAge ? Number(domainAge) + ' days at lookup' : 'Unavailable');
         addDetail(technical, 'Expiration date (UTC)', registration.expiration_date);
-        addDetail(technical, 'RDAP lookup status', ({available:'Registration data available',disabled:'Disabled — not checked',unavailable:'Unavailable',not_applicable:'Not applicable'})[registration.status] || 'Not recorded / unavailable');
-        addDetail(technical, 'RDAP details', typeof registration.reason === 'string' ? registration.reason : 'No reliable registration lookup was recorded.');
+        addDetail(technical, 'RDAP lookup status', ({available:'Registration data available',blocked:'Not checked',disabled:'Not checked',not_checked:'Not checked',not_performed:'Not checked',unavailable:'Unavailable',not_applicable:'Not applicable'})[registration.status] || 'Not recorded / unavailable');
+        addDetail(technical, 'RDAP details', registration.status === 'blocked'
+            ? 'Not checked because this destination is restricted by security policy.'
+            : typeof registration.reason === 'string' ? registration.reason : 'No reliable registration lookup was recorded.');
         addDetail(technical, 'Registration lookup time', registration.checked_at);
         addDetail(technical, 'Registration privacy and limitations', 'Only the registered domain is sent to a trusted registration service, not the URL path or query. Domain age does not prove safety; a new domain is not automatically malicious.');
         addDetail(technical, 'Experimental ML', data.ml_note || 'Not used in this assessment.');
-        addDetail(technical, 'Unavailable checks', data.unavailable_checks.length ? data.unavailable_checks.join(', ') : 'None reported');
+        const technicalStatusChecks = Array.isArray(data.security_checks) ? data.security_checks : [];
+        const technicalNotChecked = technicalStatusChecks.filter(item => item && ['blocked', 'not_checked', 'not_performed', 'disabled'].includes(String(item.status || '').toLowerCase())).map(item => item.name);
+        const technicalUnavailable = technicalStatusChecks.filter(item => item && String(item.status || '').toLowerCase() === 'unavailable').map(item => item.name);
+        addDetail(technical, 'Not checked', technicalNotChecked.length ? technicalNotChecked.join(', ') : 'None reported');
+        addDetail(technical, 'Unavailable checks', technicalUnavailable.length ? technicalUnavailable.join(', ') : 'None reported');
         setWebsiteResultView(requestedView);
         const simpleChecks = byId('website-simple-checks');
         const renderedChecks = Array.from(simpleChecks.querySelectorAll(':scope > li'));
-        const unavailableCount = renderedChecks.filter(row => row.querySelector('[data-status="unavailable"]')).length;
+        const statusOf = row => row.querySelector('.website-check-status')?.dataset.status || 'unavailable';
+        const notCheckedCount = renderedChecks.filter(row => statusOf(row) === 'not_checked').length;
+        const unavailableCount = renderedChecks.filter(row => statusOf(row) === 'unavailable').length;
+        const notApplicableCount = renderedChecks.filter(row => statusOf(row) === 'neutral').length;
+        const completedCount = renderedChecks.filter(row => ['checked', 'passed', 'warning', 'failed', 'threat'].includes(statusOf(row))).length;
         const warningCount = renderedChecks.filter(row => row.querySelector('[data-status="warning"], [data-status="failed"], [data-status="threat"]')).length;
         const uncertainty = byId('website-simple-uncertainty');
-        uncertainty.hidden = !controlledDemo && unavailableCount === 0;
+        const hasIncompleteChecks = notCheckedCount > 0 || unavailableCount > 0;
+        uncertainty.hidden = !controlledDemo && !hasIncompleteChecks;
         uncertainty.textContent = controlledDemo
             ? 'DNS, reputation, TLS, redirect, and RDAP checks were not performed for this controlled demo.'
-            : 'Some checks were not available. Unavailable checks have not passed.';
+            : [
+                notCheckedCount ? 'Some checks were not checked. Not checked does not mean passed.' : '',
+                unavailableCount ? 'Some checks were not available. Unavailable checks have not passed.' : ''
+            ].filter(Boolean).join(' ');
         const summary = node('div', null, 'result-summary-chips');
         [
-            renderedChecks.length - unavailableCount + ' checks completed',
-            unavailableCount + ' not available',
+            completedCount + ' checks completed',
+            notCheckedCount + ' not checked',
+            unavailableCount + ' unavailable',
+            notApplicableCount + ' not applicable',
             warningCount + ' warnings'
         ].forEach(text => summary.append(node('span', text, 'result-summary-chip')));
         const address = results.querySelector('.website-address');
